@@ -9,7 +9,7 @@ import {
   safeStorage,
   session,
 } from "electron";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
@@ -23,7 +23,7 @@ import {
 } from "node:fs";
 import { generate, connect, upload, verifyKey } from "./providers.mjs";
 import { desktopClient } from "./google.mjs";
-import { apiUrl, createApiClient } from "./api.mjs";
+import { apiUrl, createApiClient, validateApiUrl } from "./api.mjs";
 import { uploadthingToken } from "./token.mjs";
 import { clipKey, createStore, remoteStore, vaultKey } from "./cloud.mjs";
 import {
@@ -99,47 +99,68 @@ async function start() {
       );
     accounts = next;
   }
+  const SAFE_JOB_ID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const validJobId = (id) => typeof id === "string" && SAFE_JOB_ID.test(id);
   const apiFile = join(app.getAppPath(), "api.json");
-  const backendUrl =
-    apiUrl(process.env) ||
-    (app.isPackaged && existsSync(apiFile)
-      ? JSON.parse(readFileSync(apiFile, "utf8")).url
-      : "");
-  const api = createApiClient(backendUrl, () => accounts.cloud?.token || "");
+  let backendUrl = "";
+  try {
+    if (app.isPackaged) {
+      backendUrl = existsSync(apiFile)
+        ? validateApiUrl(JSON.parse(readFileSync(apiFile, "utf8")).url, {
+            allowLoopback: false,
+          })
+        : "";
+    } else {
+      backendUrl =
+        apiUrl(process.env) ||
+        (existsSync(apiFile)
+          ? validateApiUrl(JSON.parse(readFileSync(apiFile, "utf8")).url)
+          : "");
+    }
+  } catch {
+    backendUrl = "";
+  }
+  const api = createApiClient(backendUrl, () => accounts.cloud?.token || "", {
+    allowLoopback: !app.isPackaged,
+  });
   const configFile = join(root, "google-desktop");
   const registration = join(app.getAppPath(), "google-desktop.json");
   let remoteGoogle = null;
-  let googleClient = api.ready
-    ? undefined
-    : (desktopClient(process.env) ??
-      (app.isPackaged && existsSync(registration)
-        ? JSON.parse(readFileSync(registration, "utf8"))
-        : undefined) ??
-      (secure && existsSync(configFile)
-        ? JSON.parse(safeStorage.decryptString(readFileSync(configFile)))
-        : accounts.youtube[0]?.client));
+  let googleClient =
+    app.isPackaged || api.ready
+      ? undefined
+      : (desktopClient(process.env) ??
+        (existsSync(registration)
+          ? JSON.parse(readFileSync(registration, "utf8"))
+          : undefined) ??
+        (secure && existsSync(configFile)
+          ? JSON.parse(safeStorage.decryptString(readFileSync(configFile)))
+          : accounts.youtube[0]?.client));
   const utFile = join(app.getAppPath(), "uploadthing.json");
   const mailFile = join(app.getAppPath(), "mail.json");
-  if (!api.ready && app.isPackaged && existsSync(mailFile)) {
+  if (!app.isPackaged && !api.ready && existsSync(mailFile)) {
     const mail = JSON.parse(readFileSync(mailFile, "utf8"));
     if (mail.RESEND_API_KEY && !process.env.RESEND_API_KEY)
       process.env.RESEND_API_KEY = mail.RESEND_API_KEY;
     if (mail.AUTOPUSH_MAIL_FROM && !process.env.AUTOPUSH_MAIL_FROM)
       process.env.AUTOPUSH_MAIL_FROM = mail.AUTOPUSH_MAIL_FROM;
   }
-  const token = api.ready
-    ? undefined
-    : (uploadthingToken(process.env) ??
-      (app.isPackaged && existsSync(utFile)
-        ? JSON.parse(readFileSync(utFile, "utf8")).token
-        : undefined));
+  const token =
+    app.isPackaged || api.ready
+      ? undefined
+      : (uploadthingToken(process.env) ??
+        (existsSync(utFile)
+          ? JSON.parse(readFileSync(utFile, "utf8")).token
+          : undefined));
   const store = createStore({
     apiUrl: api.ready ? api.baseUrl : undefined,
     getToken: () => accounts.cloud?.token || "",
-    dir: api.ready
-      ? undefined
-      : process.env.AUTOPUSH_CLOUD_DIR ||
-        (token ? undefined : join(homedir(), ".autopush-library")),
+    dir:
+      app.isPackaged || api.ready
+        ? undefined
+        : process.env.AUTOPUSH_CLOUD_DIR ||
+          (token ? undefined : join(homedir(), ".autopush-library")),
     token,
   });
   let syncing = false;
@@ -160,8 +181,26 @@ async function start() {
   if (!Array.isArray(state.chats)) state.chats = [];
   if (!Array.isArray(state.saved)) state.saved = [];
   if (!state.activeChat) state.activeChat = "legacy";
+  state.jobs = Array.isArray(state.jobs)
+    ? state.jobs.filter((j) => validJobId(j?.id))
+    : [];
   const jobs = state.jobs;
-  const path = (j) => join(folder, j.id + ".mp4");
+  const clipsRoot = resolve(folder);
+  const path = (j) => {
+    if (!validJobId(j?.id)) throw Error("Invalid job id.");
+    const resolved = resolve(clipsRoot, j.id + ".mp4");
+    if (dirname(resolved) !== clipsRoot) throw Error("Invalid job path.");
+    return resolved;
+  };
+  function handleAuthError(error) {
+    if (error?.status === 401 && accounts.cloud?.token) {
+      const next = { ...accounts, cloud: undefined };
+      setAccounts(profiles(storedProfiles(next), process.env.XAI_API_KEY));
+      syncError = "Your session expired or was revoked. Please sign in again.";
+      return true;
+    }
+    return false;
+  }
   const snapshot = () => ({
     secure,
     googleReady: !!(googleClient || remoteGoogle?.ready),
@@ -206,7 +245,10 @@ async function start() {
     cb(false),
   );
   protocol.handle("clip", (req) => {
-    const job = jobs.find((j) => j.id === new URL(req.url).hostname && j.local);
+    const job = jobs.find(
+      (j) =>
+        validJobId(j.id) && j.id === new URL(req.url).hostname && j.local,
+    );
     return job
       ? net.fetch(pathToFileURL(path(job)).href, { headers: req.headers })
       : new Response(null, { status: 404 });
@@ -216,7 +258,11 @@ async function start() {
     state.chats = restored.chats;
     state.saved = restored.saved;
     state.activeChat = restored.activeChat;
-    jobs.splice(0, jobs.length, ...restored.jobs);
+    jobs.splice(
+      0,
+      jobs.length,
+      ...(restored.jobs || []).filter((j) => validJobId(j?.id)),
+    );
   }
   async function restoreCloud() {
     if (!store.ready || !accounts.cloud) return;
@@ -230,7 +276,7 @@ async function start() {
       );
       if (restored) applyRestored(restored);
     } catch (error) {
-      syncError = error.message;
+      if (!handleAuthError(error)) syncError = error.message;
     }
   }
   function wipeLocalLibrary() {
@@ -256,7 +302,7 @@ async function start() {
     try {
       await pushBackup(store, accounts, state, path);
     } catch (error) {
-      syncError = error.message;
+      if (!handleAuthError(error)) syncError = error.message;
     } finally {
       syncing = false;
       if (!win.isDestroyed()) win.webContents.send("update", snapshot());
@@ -306,6 +352,7 @@ async function start() {
           }
           j.state = j.video ? "Uploaded" : "Ready";
         } catch (e) {
+          handleAuthError(e);
           j.state = "Failed";
           j.error = e.message;
         }
@@ -397,6 +444,9 @@ async function start() {
           if (win.isMinimized()) win.restore();
           win.show();
           win.focus();
+        } catch (e) {
+          handleAuthError(e);
+          throw e;
         } finally {
           connecting = false;
         }

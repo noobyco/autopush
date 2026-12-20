@@ -1,13 +1,41 @@
 import { localEnv } from "./token.mjs";
 
-export function apiUrl(env = process.env, root = process.cwd()) {
-  const file = localEnv(root);
-  const raw = (env.AUTOPUSH_API_URL || file.AUTOPUSH_API_URL || "").trim();
-  return raw ? raw.replace(/\/+$/, "") : "";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function validateApiUrl(raw, { allowLoopback = true } = {}) {
+  const value = String(raw || "").trim().replace(/\/+$/, "");
+  if (!value) return "";
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("Invalid AutoPush backend URL.");
+  }
+  if (parsed.protocol === "https:") return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+  if (
+    parsed.protocol === "http:" &&
+    allowLoopback &&
+    LOOPBACK_HOSTS.has(parsed.hostname)
+  ) {
+    return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+  }
+  throw new Error("AutoPush backend URL must use https://.");
 }
 
-export function createApiClient(baseUrl, getToken = () => "") {
-  const clean = String(baseUrl || "").trim().replace(/\/+$/, "");
+export function apiUrl(env = process.env, root = process.cwd(), options = {}) {
+  const file = localEnv(root);
+  const raw = (env.AUTOPUSH_API_URL || file.AUTOPUSH_API_URL || "").trim();
+  return raw ? validateApiUrl(raw, options) : "";
+}
+
+function httpError(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+export function createApiClient(baseUrl, getToken = () => "", options = {}) {
+  const clean = validateApiUrl(baseUrl, options);
   if (!clean) return { ready: false, baseUrl: "" };
 
   async function request(path, options = {}) {
@@ -32,8 +60,9 @@ export function createApiClient(baseUrl, getToken = () => "") {
       json = { error: text };
     }
     if (!res.ok) {
-      throw new Error(
+      throw httpError(
         json.error || json.message || `AutoPush API request failed (${res.status}).`,
+        res.status,
       );
     }
     return json;

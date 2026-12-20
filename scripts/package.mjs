@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { apiUrl } from "../desktop/api.mjs";
 
-const url = apiUrl(process.env);
+const url = apiUrl(process.env, process.cwd(), { allowLoopback: false });
 if (url) {
   console.log(`Bundling public backend URL: ${url}`);
 } else {

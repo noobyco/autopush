@@ -243,6 +243,11 @@ export function remoteStore(baseUrl, getToken = () => "") {
       ...extra,
     };
   }
+  function httpError(message, status) {
+    const err = Error(message);
+    err.status = status;
+    return err;
+  }
   return {
     ready: true,
     kind: "remote",
@@ -261,8 +266,9 @@ export function remoteStore(baseUrl, getToken = () => "") {
       );
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw Error(
+        throw httpError(
           json.error || `Could not upload backup (${res.status}).`,
+          res.status,
         );
       }
     },
@@ -278,8 +284,9 @@ export function remoteStore(baseUrl, getToken = () => "") {
       if (res.status === 404) return null;
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw Error(
+        throw httpError(
           json.error || `Could not download backup (${res.status}).`,
+          res.status,
         );
       }
       return Buffer.from(await res.arrayBuffer());
@@ -295,8 +302,9 @@ export function remoteStore(baseUrl, getToken = () => "") {
       );
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw Error(
+        throw httpError(
           json.error || `Could not list backups (${res.status}).`,
+          res.status,
         );
       }
       const json = await res.json();
