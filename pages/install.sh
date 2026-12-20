@@ -10,7 +10,7 @@ ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
 
 ARCH="$(uname -m)"
 case "$ARCH" in
-  x86_64|amd64) ASSET_ARCH="x64" ;;
+  x86_64|amd64) ASSET_ARCH="x86_64" ;;
   *)
     echo "Unsupported architecture: $ARCH" >&2
     exit 1
