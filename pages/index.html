@@ -3,16 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AutoPush — Grok Video &amp; YouTube Shorts Studio</title>
+    <title>AutoPush — Download</title>
     <meta
       name="description"
-      content="A lightweight, secure Electron desktop studio for batch-generating Grok videos and publishing YouTube Shorts automatically."
+      content="Download AutoPush for Linux, macOS, and Windows."
     />
-    <meta property="og:title" content="AutoPush — Grok Video & YouTube Shorts Studio" />
-    <meta
-      property="og:description"
-      content="Batch-generate Grok videos and publish YouTube Shorts automatically from a fast, zero-secret desktop app."
-    />
+    <meta property="og:title" content="AutoPush — Download" />
     <meta property="og:image" content="./logo.png" />
     <meta name="theme-color" content="#101014" />
     <link rel="icon" type="image/png" href="./logo.png" />
@@ -27,181 +23,42 @@
   <body>
     <header class="site-header">
       <div class="container nav-inner">
-        <a href="#top" class="brand">
-          <img src="./logo.png" alt="AutoPush logo" width="34" height="34" />
+        <a href="./" class="brand">
+          <img src="./logo.png" alt="AutoPush" width="30" height="30" />
           <span>AutoPush</span>
         </a>
-        <nav class="nav-links" aria-label="Primary">
-          <a href="#features">Features</a>
-          <a href="#install">Install</a>
-          <a href="#security">Security</a>
-          <a
-            href="https://github.com/noobyco/autopush-releases/releases"
-            target="_blank"
-            rel="noreferrer"
-            class="nav-github"
-          >
-            Releases
-          </a>
-        </nav>
+        <a
+          href="https://github.com/noobyco/autopush-releases/releases"
+          target="_blank"
+          rel="noreferrer"
+          class="nav-link"
+        >
+          All releases
+        </a>
       </div>
     </header>
 
-    <main id="top">
-      <!-- Hero -->
-      <section class="hero">
-        <div class="hero-glow" aria-hidden="true"></div>
-        <div class="container hero-inner">
-          <div class="pill">
-            <span class="pill-dot"></span>
-            Desktop Studio · macOS · Windows · Linux
-          </div>
-          <h1>Automate your <span class="accent">YouTube Shorts</span> from prompt to publish.</h1>
-          <p class="hero-sub">
-            AutoPush is a fast, low-RAM Electron desktop app that turns Grok video prompts into
-            ready-to-publish YouTube Shorts—with batch queues, encrypted cloud backups, and zero
-            bundled secrets.
-          </p>
-          <div class="hero-actions">
-            <a href="#install" class="btn btn-primary">Download AutoPush</a>
-            <a
-              href="https://github.com/noobyco/autopush-releases/releases"
-              target="_blank"
-              rel="noreferrer"
-              class="btn btn-secondary"
-            >
-              All releases
-            </a>
-          </div>
-
-          <div class="workflow-card" aria-label="AutoPush workflow preview">
-            <div class="workflow-step">
-              <span class="step-num">01</span>
-              <strong>Write prompts</strong>
-              <span>Up to 20 per batch, optional first-frame image, 9:16 Shorts ready.</span>
-            </div>
-            <div class="workflow-arrow" aria-hidden="true">→</div>
-            <div class="workflow-step">
-              <span class="step-num">02</span>
-              <strong>Generate with Grok</strong>
-              <span>Streams directly to disk with resume support and no double-billing.</span>
-            </div>
-            <div class="workflow-arrow" aria-hidden="true">→</div>
-            <div class="workflow-step">
-              <span class="step-num">03</span>
-              <strong>Auto-push to YouTube</strong>
-              <span>Resumable uploads, staggered scheduling, synthetic-media disclosure.</span>
-            </div>
-          </div>
+    <main class="main">
+      <div class="glow" aria-hidden="true"></div>
+      <section class="download-shell" aria-label="Download AutoPush">
+        <div class="title-block">
+          <img src="./logo.png" alt="" width="56" height="56" class="hero-logo" />
+          <h1>Download AutoPush</h1>
+          <p class="subtitle">Grok video &amp; YouTube Shorts desktop studio</p>
         </div>
-      </section>
 
-      <!-- Features -->
-      <section id="features" class="section">
-        <div class="container">
-          <div class="section-head">
-            <span class="eyebrow">Built for Shorts creators</span>
-            <h2>Everything you need in one desktop window.</h2>
-          </div>
-          <div class="grid-3">
-            <article class="card">
-              <div class="card-icon">⚡</div>
-              <h3>Batch generation</h3>
-              <p>
-                Separate up to 20 prompts with a blank line, attach a JPEG/PNG first frame, save
-                reusable drafts, and review cost estimates before running.
-              </p>
-            </article>
-            <article class="card">
-              <div class="card-icon">📺</div>
-              <h3>YouTube Shorts automation</h3>
-              <p>
-                Connect multiple channels over Google OAuth, schedule staggered releases in your
-                local timezone, and use <code>{n}</code> sequence titles automatically.
-              </p>
-            </article>
-            <article class="card">
-              <div class="card-icon">🪶</div>
-              <h3>Low-RAM architecture</h3>
-              <p>
-                One renderer, one sequential main-process worker, disk-to-API streaming, and lazy
-                video loading so AutoPush stays light while rendering runs.
-              </p>
-            </article>
-            <article class="card">
-              <div class="card-icon">👥</div>
-              <h3>Multi-account switching</h3>
-              <p>
-                Switch between multiple xAI API keys and YouTube channels with optional per-account
-                auto sign-out timers (1 day, 1 week, 1 month, or Never).
-              </p>
-            </article>
-            <article class="card">
-              <div class="card-icon">☁️</div>
-              <h3>Encrypted library sync</h3>
-              <p>
-                Your chats, saved prompts, and generated clips are encrypted with your password
-                (AES-256-GCM + scrypt) and synced across devices.
-              </p>
-            </article>
-            <article class="card">
-              <div class="card-icon">↻</div>
-              <h3>Crash-safe resumes</h3>
-              <p>
-                Closing the app pauses the worker safely; reopening resumes queued jobs, polls
-                existing Grok request IDs, and continues resumable YouTube uploads.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <!-- Installation -->
-      <section id="install" class="section section-alt">
-        <div class="container">
-          <div class="section-head">
-            <span class="eyebrow">Installation</span>
-            <h2>Install AutoPush on your OS.</h2>
-            <p class="section-sub">
-              Pick your version and platform below. Latest is selected by default.
-            </p>
-          </div>
-
-          <div class="install-controls">
-            <div class="tabs" role="tablist" aria-label="Operating system">
-              <button
-                class="tab"
-                role="tab"
-                id="tab-linux"
-                aria-selected="true"
-                aria-controls="panel-linux"
-                data-os="linux"
-              >
-                Linux <span class="badge-rec">Seamless</span>
-              </button>
-              <button
-                class="tab"
-                role="tab"
-                id="tab-macos"
-                aria-selected="false"
-                aria-controls="panel-macos"
-                data-os="macos"
-              >
-                macOS
-              </button>
-              <button
-                class="tab"
-                role="tab"
-                id="tab-windows"
-                aria-selected="false"
-                aria-controls="panel-windows"
-                data-os="windows"
-              >
-                Windows
-              </button>
+        <div class="download-card">
+          <div class="selectors">
+            <div class="field">
+              <label for="os-select">Operating system</label>
+              <select id="os-select" aria-label="Operating system">
+                <option value="linux">Linux (x64)</option>
+                <option value="macos-arm64">macOS (Apple Silicon)</option>
+                <option value="macos-x64">macOS (Intel)</option>
+                <option value="windows">Windows (x64)</option>
+              </select>
             </div>
-
-            <div class="version-picker">
+            <div class="field">
               <label for="version-select">Version</label>
               <select id="version-select" aria-label="AutoPush version">
                 <option value="latest" selected>Latest</option>
@@ -209,200 +66,34 @@
             </div>
           </div>
 
-          <p id="release-meta" class="release-meta">Loading available releases…</p>
+          <a
+            id="download-btn"
+            class="btn-download"
+            href="https://github.com/noobyco/autopush-releases/releases/latest"
+          >
+            Download AutoPush
+          </a>
 
-          <!-- Linux Panel -->
-          <div id="panel-linux" class="tab-panel active" role="tabpanel" aria-labelledby="tab-linux">
-            <div class="install-card">
-              <div class="install-head">
-                <div>
-                  <h3>Recommended: One-line user install</h3>
-                  <p>
-                    Works on Arch, Hyprland/Omarchy, Ubuntu, Fedora, and Debian. No
-                    <code>sudo</code> required—installs to <code>~/.local/share/autopush</code>,
-                    adds the <code>autopush</code> command, and creates an app launcher entry.
-                  </p>
-                </div>
-                <span class="tag">Recommended</span>
-              </div>
-              <div class="code-box">
-                <pre><code id="cmd-linux-one">curl -fsSL https://noobyco.github.io/autopush-releases/install.sh | sh</code></pre>
-                <button class="copy-btn" type="button" data-copy="cmd-linux-one">Copy</button>
-              </div>
-              <p class="hint">
-                Prefer to inspect first? View
-                <a href="./install.sh" target="_blank" rel="noreferrer">install.sh</a> before
-                running. Re-run anytime to update or switch versions.
-              </p>
+          <p id="status-text" class="status-text">Loading latest release…</p>
 
-              <div class="divider"></div>
-
-              <div class="download-row">
-                <div>
-                  <h4>Direct archive download (Linux x64)</h4>
-                  <p class="muted-sm">
-                    Download the tarball directly, extract it, and run <code>./AutoPush</code>.
-                  </p>
-                </div>
-                <div class="download-actions" id="dl-linux"></div>
-              </div>
-
-              <div class="callout">
-                <strong>Keyring tip (Hyprland / Sway / Omarchy / minimal WMs):</strong> AutoPush
-                stores credentials with GNOME <code>libsecret</code>. Make sure
-                <code>gnome-keyring</code> (or another Secret Service keyring) is unlocked before
-                adding accounts.
-              </div>
+          <div id="linux-cli" class="cli-box" hidden>
+            <div class="cli-label">Or install via terminal (no sudo):</div>
+            <div class="code-box">
+              <code id="cmd-linux">curl -fsSL https://noobyco.github.io/autopush-releases/install.sh | sh</code>
+              <button id="copy-btn" class="copy-btn" type="button">Copy</button>
             </div>
           </div>
 
-          <!-- macOS Panel -->
-          <div id="panel-macos" class="tab-panel" role="tabpanel" aria-labelledby="tab-macos">
-            <div class="install-card">
-              <div class="install-head">
-                <div>
-                  <h3>macOS (Apple Silicon &amp; Intel)</h3>
-                  <p>
-                    Download the release archive for your Mac, unzip it, and drag
-                    <strong>AutoPush.app</strong> into your <code>/Applications</code> folder.
-                  </p>
-                </div>
-                <div class="download-actions" id="dl-macos"></div>
-              </div>
-              <div class="code-box">
-                <pre><code id="cmd-mac-quarantine">xattr -dr com.apple.quarantine /Applications/AutoPush.app</code></pre>
-                <button class="copy-btn" type="button" data-copy="cmd-mac-quarantine">Copy</button>
-              </div>
-              <p class="hint">
-                Unsigned builds trigger macOS Gatekeeper on first launch. Run the command above
-                once after moving AutoPush to Applications (or right-click → <strong>Open</strong>).
-              </p>
-            </div>
-          </div>
-
-          <!-- Windows Panel -->
-          <div id="panel-windows" class="tab-panel" role="tabpanel" aria-labelledby="tab-windows">
-            <div class="install-card">
-              <div class="install-head">
-                <div>
-                  <h3>Windows 10 / 11 (x64)</h3>
-                  <p>
-                    Download the Windows zip for the selected version, extract it to a permanent
-                    folder (keep all supporting files together), and launch
-                    <strong>AutoPush.exe</strong>.
-                  </p>
-                </div>
-                <div class="download-actions" id="dl-windows"></div>
-              </div>
-              <p class="hint">
-                If Windows SmartScreen warns about an unsigned executable, click
-                <strong>More info → Run anyway</strong>.
-              </p>
-            </div>
-          </div>
-
-          <div id="checksum-row" class="checksum-row" hidden>
-            <span>Verify download integrity:</span>
-            <a id="checksum-link" href="#" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
-            <span class="sep">·</span>
-            <a id="release-page-link" href="#" target="_blank" rel="noreferrer">Release notes</a>
-          </div>
-
-          <div class="after-install">
-            <h3>First launch setup</h3>
-            <ol>
-              <li>
-                Open <strong>Accounts → Add Grok</strong> and connect your
-                <a href="https://console.x.ai/" target="_blank" rel="noreferrer">xAI API key</a>.
-              </li>
-              <li>
-                Create or sign in to your <strong>AutoPush account</strong> in the sidebar to
-                enable encrypted cloud sync and YouTube OAuth.
-              </li>
-              <li>
-                Choose <strong>Accounts → Add YouTube</strong>, approve access in your browser, and
-                start batching Shorts.
-              </li>
-            </ol>
-          </div>
+          <p id="os-note" class="os-note" hidden></p>
         </div>
-      </section>
 
-      <!-- Security -->
-      <section id="security" class="section">
-        <div class="container">
-          <div class="section-head">
-            <span class="eyebrow">Security by design</span>
-            <h2>Zero secrets inside the executable.</h2>
-          </div>
-          <div class="grid-2">
-            <div class="card">
-              <h3>Local-only provider keys</h3>
-              <p>
-                Your xAI API key and YouTube OAuth tokens never leave your machine and are stored
-                encrypted via the OS keyring (Electron <code>safeStorage</code>).
-              </p>
-            </div>
-            <div class="card">
-              <h3>Hardened Electron sandbox</h3>
-              <p>
-                Strict CSP, <code>contextIsolation: true</code>, <code>sandbox: true</code>,
-                <code>nodeIntegration: false</code>, UUID path guards, and HTTPS-only backend
-                connections in packaged builds.
-              </p>
-            </div>
-            <div class="card">
-              <h3>Per-user session tokens</h3>
-              <p>
-                No shared app keys ship in the installer. Each sign-in issues a signed 30-day
-                session token that isolates your files and is revoked immediately on password reset.
-              </p>
-            </div>
-            <div class="card">
-              <h3>End-to-end vault encryption</h3>
-              <p>
-                Backed-up chats, prompts, and vault metadata are encrypted with
-                <code>AES-256-GCM</code> and <code>scrypt</code> before storage. Your plaintext
-                password is never stored anywhere.
-              </p>
-            </div>
-          </div>
+        <div id="meta-links" class="meta-links" hidden>
+          <a id="checksum-link" href="#" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+          <span class="dot" aria-hidden="true">·</span>
+          <a id="notes-link" href="#" target="_blank" rel="noreferrer">Release notes</a>
         </div>
       </section>
     </main>
-
-    <footer class="site-footer">
-      <div class="container footer-inner">
-        <div class="brand">
-          <img src="./logo.png" alt="" width="24" height="24" />
-          <span>AutoPush</span>
-        </div>
-        <div class="footer-links">
-          <a
-            href="https://github.com/noobyco/autopush-releases"
-            target="_blank"
-            rel="noreferrer"
-          >
-            GitHub
-          </a>
-          <a
-            href="https://github.com/noobyco/autopush-releases/releases"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Releases
-          </a>
-          <a
-            href="https://github.com/noobyco/autopush-releases/issues"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Issues
-          </a>
-          <a href="./install.sh" target="_blank" rel="noreferrer">install.sh</a>
-        </div>
-      </div>
-    </footer>
 
     <script src="./script.js"></script>
   </body>
