@@ -10,9 +10,13 @@ import {
   SlidersHorizontal,
   Upload,
 } from "lucide-react";
-import grokIcon from "./assets/providers/grok.svg";
-import googleIcon from "./assets/providers/google-color.svg";
-import { grokModel, isFlow, modelName } from "./model-picker";
+import {
+  grokModel,
+  modelName,
+  modelProvider,
+  providerIcon,
+  providerTitle,
+} from "./model-picker";
 
 type StatusJob = {
   id: string;
@@ -59,7 +63,10 @@ export function StatusPanel({
   autoUpload,
   grokConnected,
   grokLabel,
-  flowSignedIn,
+  synthesiaConnected = false,
+  synthesiaLabel,
+  ltxConnected = false,
+  ltxLabel,
   channelName,
   jobs,
   onOpenProviders,
@@ -75,7 +82,10 @@ export function StatusPanel({
   autoUpload: boolean;
   grokConnected: boolean;
   grokLabel?: string;
-  flowSignedIn: boolean;
+  synthesiaConnected?: boolean;
+  synthesiaLabel?: string;
+  ltxConnected?: boolean;
+  ltxLabel?: string;
   channelName?: string;
   jobs: StatusJob[];
   onOpenProviders: () => void;
@@ -102,15 +112,24 @@ export function StatusPanel({
     };
   }, [fetchStats]);
 
-  const flow = isFlow(model);
-  const available = grokConnected || flow;
-  const activeConnected = flow ? flowSignedIn : grokConnected;
-  const providerLabel = flow ? "Google Flow" : grokConnected ? "Grok" : "No provider";
-  const accountLabel = flow
-    ? flowSignedIn
-      ? "Signed in"
-      : "Not signed in"
-    : grokLabel;
+  const activeProvider = modelProvider(model);
+  const connectedByProvider = {
+    grok: grokConnected,
+    synthesia: synthesiaConnected,
+    ltx: ltxConnected,
+  };
+  const labelByProvider = {
+    grok: grokLabel,
+    synthesia: synthesiaLabel,
+    ltx: ltxLabel,
+  };
+  const activeConnected = connectedByProvider[activeProvider];
+  const providerLabel = activeConnected
+    ? providerTitle(activeProvider)
+    : grokConnected || synthesiaConnected || ltxConnected
+      ? providerTitle(activeProvider)
+      : "No provider";
+  const accountLabel = labelByProvider[activeProvider];
   const shortModel = modelName(model).replace("Grok Imagine Video", "Imagine Video");
 
   // Generations / tasks summary (scoped to active chat)
@@ -158,8 +177,8 @@ export function StatusPanel({
             <span
               className="status-dot"
               data-connected={activeConnected ? "true" : "false"}
-              title={activeConnected ? "Connected" : "Not connected"}
             />
+            <span className="sr-only">{activeConnected ? "Connected" : "Not connected"}</span>
           </div>
           {activeConnected && (
             <div className="status-row muted">
@@ -193,7 +212,7 @@ export function StatusPanel({
         </div>
 
         {/* Section 2: Active Provider Config */}
-        {available && (
+        {activeConnected && (
           <div className="status-section">
             <div className="status-row">
               <SlidersHorizontal className="status-icon" />
@@ -241,7 +260,7 @@ export function StatusPanel({
         )}
 
         {/* Section 4: Selected Model Usage Header */}
-        {hasUsage && (
+        {hasUsage && activeConnected && (
           <button
             type="button"
             className="status-section status-link-block"
@@ -250,14 +269,14 @@ export function StatusPanel({
             <div className="status-row spread">
               <span className="status-row-inner">
                 <img
-                  src={flow ? googleIcon : grokIcon}
+                  src={providerIcon(activeProvider)}
                   alt=""
                   width={14}
                   height={14}
                   className={
-                    flow
-                      ? "status-provider-img"
-                      : "status-provider-img grok-logo"
+                    activeProvider === "grok"
+                      ? "status-provider-img grok-logo"
+                      : "status-provider-img"
                   }
                 />
                 <span className="status-main">

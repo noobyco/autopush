@@ -1,11 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Plus, RefreshCw, Monitor, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { TooltipButton } from "@/components/ui/tooltip-button";
+import { DropdownMenu } from "radix-ui";
 type Entry = {
   name: string;
   icon: ReactNode;
@@ -13,6 +10,8 @@ type Entry = {
   connected: boolean;
   description: string;
   content: ReactNode;
+  status?: string;
+  canAdd?: boolean;
   add?: () => void;
 };
 export function ConnectionSettings({
@@ -31,13 +30,12 @@ export function ConnectionSettings({
   notice: ReactNode;
 }) {
   const [index, select] = useState(0),
-    [adding, setAdding] = useState(false),
     [refreshing, setRefreshing] = useState(false);
   const current = entries[index];
+  const addable = entries.filter((entry) => entry.canAdd !== false);
   function pick(i: number) {
     onSelect();
     select(i);
-    setAdding(false);
   }
   return (
     <div className="connection-manager">
@@ -46,35 +44,36 @@ export function ConnectionSettings({
           <Monitor />
           Local device
         </span>
-        <Popover open={adding} onOpenChange={setAdding}>
-          <PopoverTrigger asChild>
+        {addable.length > 0 && <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
             <Button size="sm" variant="outline">
               <Plus />
               Add {kind}
               <ChevronDown />
             </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-56 gap-1 p-1">
-            {entries.map((item, i) => (
-              <Button
-                key={item.name}
-                variant="ghost"
-                className="justify-start"
-                onClick={() => {
-                  pick(i);
-                  item.add?.();
-                }}
-              >
-                {item.icon}
-                {item.name}
-              </Button>
-            ))}
-          </PopoverContent>
-        </Popover>
-        <Button
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content data-slot="menu-popup" align="end" sideOffset={4} collisionPadding={8}>
+              {addable.map((item) => (
+                <DropdownMenu.Item
+                  data-slot="menu-item"
+                  key={item.name}
+                  onSelect={() => {
+                    pick(entries.indexOf(item));
+                    item.add?.();
+                  }}
+                >
+                  {item.icon}
+                  {item.name}
+                </DropdownMenu.Item>
+              ))}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>}
+        <TooltipButton
           variant="ghost"
           size="icon-sm"
-          title={"Refresh " + kind + " status"}
+          tooltip={"Refresh " + kind + " status"}
           aria-label={"Refresh " + kind + " status"}
           disabled={busy || refreshing}
           onClick={async () => {
@@ -87,7 +86,7 @@ export function ConnectionSettings({
           }}
         >
           <RefreshCw className={refreshing ? "animate-spin" : ""} />
-        </Button>
+        </TooltipButton>
       </div>
       <div className="manager-box">
         <div className="manager-list">
@@ -111,9 +110,9 @@ export function ConnectionSettings({
           <div className="manager-name">
             {current.icon}
             <h2>{current.name}</h2>
-            <small>
+            <small role="status" data-authenticated={current.connected}>
               <i data-connected={current.connected} />
-              {current.connected ? "Connected" : "Not connected"}
+              {current.status ?? (current.connected ? "Connected" : "Not connected")}
             </small>
           </div>
           <p>{current.description}</p>

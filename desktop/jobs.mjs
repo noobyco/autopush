@@ -33,12 +33,8 @@ export function publishing(form, account) {
 }
 export function createJobs(form, account) {
   const { model, duration, aspect_ratio, resolution } = form;
-  const flow = model === "google-flow";
   if (
-    (!flow &&
-      !["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"].includes(
-        model,
-      )) ||
+    (!["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite", "synthesia-video", "ltx-video"].includes(model)) ||
     !["9:16", "16:9", "1:1"].includes(aspect_ratio) ||
     !Number.isInteger(duration) ||
     duration < 1 ||
@@ -64,7 +60,7 @@ export function createJobs(form, account) {
     return {
       id: randomUUID(),
       created: Date.now(),
-      state: flow ? "Flow" : "Queued",
+      state: "Queued",
       prompt,
       model,
       duration,

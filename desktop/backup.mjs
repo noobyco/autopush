@@ -40,6 +40,24 @@ export function sessionRecord(email, name, salt, key, token = "") {
   };
 }
 
+function profilePhoto(data) {
+  const photo = data?.photo;
+  return typeof photo === "string" && photo.length <= 128000 &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo) ? photo : null;
+}
+
+// Change only the profile in the latest encrypted vault. No video re-upload.
+export async function saveProfilePhoto(store, cloud, photo) {
+  const session = sessionFrom(cloud);
+  if (!store.ready || !session) throw Error("Sign in to update your profile.");
+  const id = vaultKey(session.email);
+  const { data } = unpackVaultWithKey(await store.get(id), session.key);
+  if (photo && !profilePhoto({ photo })) throw Error("Invalid profile photo.");
+  data.photo = photo;
+  await store.put(id, packWithKey(data, session.salt, session.key),
+    "autopush.vault", "application/octet-stream");
+}
+
 function snapshotVault(accounts, state) {
   return {
     v: 1,
@@ -122,7 +140,7 @@ async function finishRestore(
     youtube: accounts.youtube,
     grokId: accounts.grokId,
     youtubeId: accounts.youtubeId,
-    cloud,
+    cloud: { ...cloud, photo: profilePhoto(data) },
   });
   const attached = await attachClips(
     store,
@@ -165,13 +183,19 @@ export async function pushBackup(store, accounts, state, clipPath) {
       "video/mp4",
     );
   }
+  // An older device must not overwrite a photo changed on another computer.
+  const latest = await store.get(vaultKey(email));
+  const photo = latest ? profilePhoto(unpackVaultWithKey(latest, session.key).data)
+    : profilePhoto(accounts.cloud);
+  const snapshot = { ...snapshotVault(accounts, state), photo };
   await store.put(
     vaultKey(email),
-    packWithKey(snapshotVault(accounts, state), session.salt, session.key),
+    packWithKey(snapshot, session.salt, session.key),
     "autopush.vault",
     "application/octet-stream",
   );
   await saveWrap(store, email, session.key);
+  return photo;
 }
 
 export async function pullBackup(

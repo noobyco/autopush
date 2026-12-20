@@ -1,21 +1,22 @@
+import { createUpdates } from "./updates.mjs";
 import { randomUUID } from "node:crypto";
-import { copyFile } from "node:fs/promises";
+import { copyFile, stat } from "node:fs/promises";
 import {
   app,
   BrowserWindow,
-  WebContentsView,
+  Notification,
+  nativeImage,
   clipboard,
   ipcMain,
   shell,
   dialog,
   protocol,
-  net,
   safeStorage,
   session,
 } from "electron";
 import { dirname, join, resolve } from "node:path";
 import { cpus, freemem, homedir, totalmem } from "node:os";
-import { pathToFileURL } from "node:url";
+import { clipResponse } from "./clip-response.mjs";
 import {
   existsSync,
   readFileSync,
@@ -30,7 +31,7 @@ import {
   generate,
   connect,
   upload,
-  verifyKey,
+  inspectKey,
 } from "./providers.mjs";
 import { desktopClient } from "./google.mjs";
 import { apiUrl, createApiClient, validateApiUrl } from "./api.mjs";
@@ -38,6 +39,7 @@ import { uploadthingToken } from "./token.mjs";
 import { clipKey, createStore, remoteStore, vaultKey } from "./cloud.mjs";
 import {
   createBackup,
+  saveProfilePhoto,
   pullBackup,
   pullSession,
   pushBackup,
@@ -57,6 +59,7 @@ import {
   add,
   change,
   grokProfile,
+  apiProfile,
   jobAccounts,
 } from "./accounts.mjs";
 if (
@@ -181,6 +184,7 @@ async function start() {
   let syncing = false;
   let syncError = "";
   let syncTimer;
+  let backupPending = false;
   function expire() {
     const next = prune(accounts);
     if (next === accounts) return false;
@@ -221,7 +225,16 @@ async function start() {
     }
     return false;
   }
+  const grokChecks = new Map();
+  const providerChecks = new Map();
+  const providerKey = (provider, id) => (id ? `${provider}:${id}` : "");
   const snapshot = () => ({
+    grokCheck: grokChecks.get(accounts.grokId),
+    providerChecks: {
+      grok: providerChecks.get(providerKey("grok", accounts.grokId)),
+      synthesia: providerChecks.get(providerKey("synthesia", accounts.synthesiaId)),
+      ltx: providerChecks.get(providerKey("ltx", accounts.ltxId)),
+    },
     secure,
     hasEnvironmentKey: !!envId && !accounts.grok.some((g) => g.id === envId),
     googleReady: !!(googleClient || remoteGoogle?.ready),
@@ -233,7 +246,6 @@ async function start() {
     chats: state.chats,
     saved: state.saved,
     activeChat: state.activeChat,
-    flowSignedIn: !!state.flowSignedIn,
     ...summary(accounts),
     paused: state.paused,
     jobs: jobs.map(({ session, request, ...j }) => ({
@@ -257,191 +269,6 @@ async function start() {
       nodeIntegration: false,
     },
   });
-  const flowPartition = "persist:google-flow";
-  const flowSession = session.fromPartition(flowPartition);
-  let flowView = null;
-  let flowJobId = null;
-  let flowUrl = "https://flow.google.com";
-  let flowAuthWin = null;
-  async function checkFlowSession() {
-    try {
-      const cookies = await flowSession.cookies.get({ domain: ".google.com" });
-      const signedIn = cookies.some((c) =>
-        ["SAPISID", "__Secure-1PSID", "__Secure-3PSID", "SID"].includes(c.name),
-      );
-      if (!!state.flowSignedIn !== signedIn) {
-        state.flowSignedIn = signedIn;
-        save();
-      }
-      return signedIn;
-    } catch {
-      return !!state.flowSignedIn;
-    }
-  }
-  function openFlowSignIn(switchAccount = false) {
-    if (flowAuthWin && !flowAuthWin.isDestroyed()) {
-      flowAuthWin.focus();
-      return;
-    }
-    const targetUrl = switchAccount
-      ? "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fflow.google.com"
-      : "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fflow.google.com";
-    flowAuthWin = new BrowserWindow({
-      width: 520,
-      height: 680,
-      parent: win,
-      modal: false,
-      autoHideMenuBar: true,
-      title: "Sign in to Google Flow",
-      webPreferences: {
-        partition: flowPartition,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    });
-    flowAuthWin.removeMenu();
-    const onNav = (_e, url) => {
-      if (
-        typeof url === "string" &&
-        /^https:\/\/(flow\.google\.com|labs\.google\/fx)/i.test(url)
-      ) {
-        void checkFlowSession().then((ok) => {
-          if (ok && flowAuthWin && !flowAuthWin.isDestroyed()) {
-            flowAuthWin.close();
-          }
-        });
-      }
-    };
-    flowAuthWin.webContents.on("did-navigate", onNav);
-    flowAuthWin.webContents.on("did-navigate-in-page", onNav);
-    flowAuthWin.on("closed", () => {
-      flowAuthWin = null;
-      void checkFlowSession();
-    });
-    void flowAuthWin.loadURL(targetUrl);
-  }
-  function destroyFlowView() {
-    if (flowView) {
-      try {
-        if (!win.isDestroyed()) win.contentView.removeChildView(flowView);
-      } catch {}
-      try {
-        if (!flowView.webContents.isDestroyed()) flowView.webContents.close();
-      } catch {}
-      flowView = null;
-    }
-    flowJobId = null;
-  }
-  function sanitizeBounds(b) {
-    if (!b || typeof b !== "object") return null;
-    const x = Math.max(0, Math.round(Number(b.x) || 0));
-    const y = Math.max(0, Math.round(Number(b.y) || 0));
-    const width = Math.round(Number(b.width) || 0);
-    const height = Math.round(Number(b.height) || 0);
-    if (width < 40 || height < 40) return null;
-    return { x, y, width, height };
-  }
-  function ensureFlowView(jobId, bounds) {
-    const target = jobs.find(
-      (item) => item.id === jobId && item.model === "google-flow" && !item.local,
-    );
-    if (!target) return destroyFlowView();
-    const rect = sanitizeBounds(bounds);
-    if (!rect) return;
-    if (flowView && flowJobId !== jobId) destroyFlowView();
-    if (!flowView) {
-      flowJobId = jobId;
-      flowUrl = "https://flow.google.com";
-      flowView = new WebContentsView({
-        webPreferences: {
-          partition: flowPartition,
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-        },
-      });
-      const wc = flowView.webContents;
-      const trackUrl = (_e, url) => {
-        if (typeof url === "string" && /^https?:\/\//i.test(url)) flowUrl = url;
-      };
-      wc.on("did-navigate", trackUrl);
-      wc.on("did-navigate-in-page", trackUrl);
-      wc.setWindowOpenHandler(({ url }) => {
-        if (
-          typeof url === "string" &&
-          /^https:\/\/(accounts\.google\.com|flow\.google\.com|labs\.google)/i.test(
-            url,
-          )
-        ) {
-          return { action: "allow" };
-        }
-        if (typeof url === "string" && /^https?:\/\//i.test(url)) {
-          void shell.openExternal(url);
-        }
-        return { action: "deny" };
-      });
-      win.contentView.addChildView(flowView);
-      flowView.setBounds(rect);
-      void wc.loadURL(flowUrl);
-    } else {
-      flowView.setBounds(rect);
-    }
-  }
-  flowSession.on("will-download", (_event, item) => {
-    const target = jobs.find(
-      (itemJob) =>
-        itemJob.id === flowJobId &&
-        itemJob.model === "google-flow" &&
-        !itemJob.local,
-    );
-    if (!target) return;
-    const partPath = path(target) + ".part";
-    const finalPath = path(target);
-    item.setSavePath(partPath);
-    target.flowStatus = "Downloading video…";
-    delete target.error;
-    save();
-    item.on("updated", (_ev, dlState) => {
-      if (dlState === "progressing") {
-        const total = item.getTotalBytes();
-        const received = item.getReceivedBytes();
-        if (total > 0) {
-          const pct = Math.min(99, Math.round((received / total) * 100));
-          target.flowStatus = `Downloading… ${pct}%`;
-          save();
-        }
-      }
-    });
-    item.once("done", (_ev, dlState) => {
-      if (dlState === "completed") {
-        try {
-          renameSync(partPath, finalPath);
-          target.local = true;
-          target.state = target.channel ? "Queued" : "Ready";
-          delete target.flowStatus;
-          delete target.error;
-          destroyFlowView();
-          save();
-          void run();
-        } catch (err) {
-          rmSync(partPath, { force: true });
-          delete target.flowStatus;
-          target.error = err.message || "Could not save downloaded clip.";
-          save();
-        }
-      } else {
-        rmSync(partPath, { force: true });
-        delete target.flowStatus;
-        if (dlState === "interrupted") {
-          target.error =
-            "Download interrupted. Click Download in Flow to try again.";
-        }
-        save();
-      }
-    });
-  });
-  win.on("closed", destroyFlowView);
   app.on("second-instance", () => {
     win.restore();
     win.focus();
@@ -457,7 +284,7 @@ async function start() {
       (j) => validJobId(j.id) && j.id === new URL(req.url).hostname && j.local,
     );
     return job
-      ? net.fetch(pathToFileURL(path(job)).href, { headers: req.headers })
+      ? clipResponse(req, path(job))
       : new Response(null, { status: 404 });
   });
   function applyRestored(restored) {
@@ -501,18 +328,32 @@ async function start() {
       void backupNow();
     }, 1200);
   }
+  function finishSync() {
+    syncing = false;
+    if (backupPending) {
+      backupPending = false;
+      queueBackup();
+    }
+    if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+  }
   async function backupNow() {
-    if (!store.ready || !accounts.cloud || syncing) return;
+    if (!store.ready || !accounts.cloud) return;
+    if (syncing) {
+      backupPending = true;
+      return;
+    }
     syncing = true;
     syncError = "";
     if (!win.isDestroyed()) win.webContents.send("update", snapshot());
     try {
-      await pushBackup(store, accounts, state, path);
+      const cloud = accounts.cloud;
+      const photo = await pushBackup(store, accounts, state, path);
+      if (accounts.cloud === cloud && photo !== undefined && photo !== cloud.photo)
+        setAccounts({ ...accounts, cloud: { ...cloud, photo } });
     } catch (error) {
       if (!handleAuthError(error)) syncError = error.message;
     } finally {
-      syncing = false;
-      if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+      finishSync();
     }
   }
   function save() {
@@ -530,9 +371,9 @@ async function start() {
         if (!j) break;
         try {
           expire();
-          let grok;
+          let provider;
           try {
-            ({ grok } = jobAccounts(accounts, j));
+            ({ provider } = jobAccounts(accounts, j));
           } catch (error) {
             state.paused = true;
             j.error = error.message;
@@ -545,7 +386,7 @@ async function start() {
             save();
             await generate(
               j,
-              grok.key,
+              provider.key,
               save,
               path(j),
               j.sourceId && !j.request ? path({ id: j.sourceId }) : undefined,
@@ -578,7 +419,6 @@ async function start() {
   for (const j of jobs) {
     if (
       !j.local &&
-      j.model !== "google-flow" &&
       !j.grokId &&
       (saved.key || accounts.grok.length === 1)
     ) {
@@ -606,9 +446,46 @@ async function start() {
     if (expire()) save();
   }, 15000).unref();
   let connecting = false;
+  const updates = createUpdates(
+    (value) => {
+      if (!win.isDestroyed()) win.webContents.send("app-update", value);
+    },
+    () => busy || syncing || connecting || jobs.some(j =>
+      ["Generating", "Uploading"].includes(j.state)),
+  );
+  ipcMain.handle("app-update", (event, action) => {
+    if (event.senderFrame !== win.webContents.mainFrame) throw Error("Invalid frame");
+    return updates.handle(action);
+  });
+  ipcMain.on("drag-clip", (event, id) => {
+    if (event.senderFrame !== win.webContents.mainFrame) return;
+    const job = jobs.find(item => item.id === id && item.local);
+    if (!job || !existsSync(path(job))) return;
+    event.sender.startDrag({
+      file: path(job),
+      icon: nativeImage.createFromPath(join(import.meta.dirname, "brand/logo.png")).resize({ width: 40 }),
+    });
+  });
   ipcMain.handle("studio", async (event, action, v) => {
     if (event.senderFrame !== win.webContents.mainFrame)
       throw Error("Invalid frame");
+    if (updates.installing()) throw Error("Update in progress.");
+    if (action === "copyAppDetails" && typeof v === "string") {
+      clipboard.writeText(v.slice(0, 512));
+      return;
+    }
+    if (action === "notifyJob") {
+      const job = jobs.find(j => j.id === v && ["Ready", "Uploaded", "Failed"].includes(j.state));
+      if (job && !win.isFocused() && Notification.isSupported()) {
+        const alert = new Notification({
+          title: "AutoPush",
+          body: { Ready: "Your video is ready.", Uploaded: "YouTube upload complete.", Failed: "A video job needs attention." }[job.state],
+        });
+        alert.on("click", () => { if (!win.isDestroyed()) { win.show(); win.focus(); } });
+        alert.show();
+      }
+      return;
+    }
     if (expire()) save();
     if (
       ["key", "connect", "connectEnvironment"].includes(action) &&
@@ -621,9 +498,65 @@ async function start() {
     switch (action) {
       case "load":
         return snapshot();
+      case "checkGrok": {
+        const profile = accounts.grok.find((item) => item.id === accounts.grokId);
+        if (!profile || grokChecks.get(profile.id)?.pending) return snapshot();
+        const ck = providerKey("grok", profile.id);
+        grokChecks.set(profile.id, { pending: true });
+        providerChecks.set(ck, { pending: true });
+        win.webContents.send("update", snapshot());
+        try {
+          const result = await inspectKey("grok", profile.key);
+          const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
+          grokChecks.set(profile.id, check);
+          providerChecks.set(ck, check);
+        } catch (error) {
+          const check = { error: error.message, checkedAt: Date.now() };
+          grokChecks.set(profile.id, check);
+          providerChecks.set(ck, check);
+        }
+        if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+        return snapshot();
+      }
+      case "checkProviders": {
+        const targets = [
+          ["grok", accounts.grok.find((item) => item.id === accounts.grokId)],
+          ["synthesia", accounts.synthesia.find((item) => item.id === accounts.synthesiaId)],
+          ["ltx", accounts.ltx.find((item) => item.id === accounts.ltxId)],
+        ].filter(([, p]) => !!p);
+        if (!targets.length) return snapshot();
+        for (const [prov, profile] of targets) {
+          const ck = providerKey(prov, profile.id);
+          if (!providerChecks.get(ck)?.pending) {
+            providerChecks.set(ck, { ...providerChecks.get(ck), pending: true });
+            if (prov === "grok") grokChecks.set(profile.id, { ...grokChecks.get(profile.id), pending: true });
+          }
+        }
+        win.webContents.send("update", snapshot());
+        await Promise.all(
+          targets.map(async ([prov, profile]) => {
+            const ck = providerKey(prov, profile.id);
+            try {
+              const result = await inspectKey(prov, profile.key);
+              const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
+              providerChecks.set(ck, check);
+              if (prov === "grok") grokChecks.set(profile.id, check);
+            } catch (error) {
+              const check = { error: error.message, checkedAt: Date.now() };
+              providerChecks.set(ck, check);
+              if (prov === "grok") grokChecks.set(profile.id, check);
+            }
+          }),
+        );
+        if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+        return snapshot();
+      }
       case "connectEnvironment": {
         if (!envKey) throw Error("No environment key found.");
-        await verifyKey(envKey);
+        const result = await inspectKey("grok", envKey);
+        const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
+        grokChecks.set(envId, check);
+        providerChecks.set(providerKey("grok", envId), check);
         setAccounts(
           profiles(
             {
@@ -638,28 +571,14 @@ async function start() {
       }
       case "key": {
         const key = v.key.trim();
-        const name = await verifyKey(key);
-        setAccounts(
-          add(accounts, "grok", {
-            ...grokProfile(key, v.name.trim() || name),
-            expiresAt: expiration(v.term),
-          }),
-        );
-        break;
-      }
-      case "flowSignIn": {
-        openFlowSignIn(!!v?.switchAccount);
-        return snapshot();
-      }
-      case "flowAccountStatus": {
-        await checkFlowSession();
-        return snapshot();
-      }
-      case "flowSignOut": {
-        if (flowAuthWin && !flowAuthWin.isDestroyed()) flowAuthWin.close();
-        destroyFlowView();
-        await flowSession.clearStorageData();
-        state.flowSignedIn = false;
+        const provider = ["synthesia", "ltx"].includes(v.provider) ? v.provider : "grok";
+        const inspected = await inspectKey(provider, key);
+        const name = inspected.name || provider[0].toUpperCase() + provider.slice(1);
+        const profile = provider === "grok" ? grokProfile(key, name) : apiProfile(key, provider, name);
+        setAccounts(add(accounts, provider, profile));
+        const check = { authenticated: true, details: inspected.details, checkedAt: Date.now() };
+        providerChecks.set(providerKey(provider, profile.id), check);
+        if (provider === "grok") grokChecks.set(profile.id, check);
         break;
       }
       case "switch":
@@ -706,8 +625,10 @@ async function start() {
         break;
       }
       case "enqueue": {
-        if (!v.grokId || v.grokId !== accounts.grokId)
-          throw Error("Select a Grok account and confirm again.");
+        const selectedProvider = v.provider || "grok";
+        const selectedId = v.providerId || v.grokId;
+        if (!selectedId || selectedId !== accounts[selectedProvider + "Id"])
+          throw Error("Select a provider account and confirm again.");
         {
           if (v.sourceId && v.frame)
             throw Error("Cannot combine video and image.");
@@ -723,8 +644,10 @@ async function start() {
           for (const job of batch) {
             if (typeof v.chatId === "string" && v.chatId.length <= 64)
               job.chatId = v.chatId;
-            job.grokId = grok.id;
-            job.grokName = grok.name;
+            job.provider = selectedProvider;
+            job.providerId = selectedId;
+            job.grokId = selectedProvider === "grok" ? selectedId : undefined;
+            job.grokName = accounts[selectedProvider].find((p) => p.id === selectedId)?.name;
           }
           if (v.frame) {
             const { bytes, type, ratio } = v.frame;
@@ -768,79 +691,7 @@ async function start() {
           error: undefined,
         });
         break;
-      case "flowEnqueue": {
-        const prompt = typeof v?.prompt === "string" ? v.prompt.trim() : "";
-        if (!prompt) throw Error("Enter a prompt first.");
-        const batch = createJobs(
-          {
-            model: "google-flow",
-            prompt,
-            title: "",
-            duration: Number.isInteger(v?.duration) ? v.duration : 8,
-            aspect_ratio: ["9:16", "16:9", "1:1"].includes(v?.aspect_ratio)
-              ? v.aspect_ratio
-              : "9:16",
-            resolution: ["480p", "720p", "1080p"].includes(v?.resolution)
-              ? v.resolution
-              : "720p",
-            auto: false,
-            visibility: "private",
-            kids: false,
-            description: "",
-            when: "",
-            interval: 0,
-            channel: "",
-          },
-          currentChannel(),
-        );
-        for (const job of batch) {
-          if (typeof v.chatId === "string" && v.chatId.length <= 64)
-            job.chatId = v.chatId;
-          job.state = "Flow";
-        }
-        clipboard.writeText(prompt);
-        jobs.unshift(...batch.reverse());
-        break;
-      }
-      case "flowBounds": {
-        if (!v?.visible || !v?.id || !v?.bounds) {
-          if (flowView && (!v?.id || flowJobId === v.id)) destroyFlowView();
-          return snapshot();
-        }
-        ensureFlowView(v.id, v.bounds);
-        return snapshot();
-      }
-      case "flowCopy": {
-        const text =
-          (j && j.prompt) || (typeof v?.text === "string" ? v.text : "");
-        if (text) clipboard.writeText(text);
-        return snapshot();
-      }
-      case "flowReload": {
-        if (flowView && !flowView.webContents.isDestroyed()) {
-          flowView.webContents.reload();
-        }
-        return snapshot();
-      }
-      case "flowClose": {
-        if (!v?.id || flowJobId === v.id) destroyFlowView();
-        return snapshot();
-      }
-      case "flowOpenExternal": {
-        const targetUrl =
-          flowView && flowUrl && /^https?:\/\//i.test(flowUrl)
-            ? flowUrl
-            : "https://flow.google.com";
-        await shell.openExternal(targetUrl);
-        return snapshot();
-      }
       case "cancel":
-        if (j?.state === "Flow") {
-          if (flowJobId === j.id) destroyFlowView();
-          j.state = j.local ? "Ready" : "Cancelled";
-          delete j.flowStatus;
-          break;
-        }
         if (j?.state !== "Queued" || j.session)
           throw Error("Already in progress.");
         rmSync(path(j) + ".image", { force: true });
@@ -860,12 +711,11 @@ async function start() {
           );
         if (
           !j ||
-          !["Ready", "Cancelled", "Failed", "Uploaded", "Flow"].includes(
+          !["Ready", "Cancelled", "Failed", "Uploaded"].includes(
             j.state,
           )
         )
           throw Error("Job in progress.");
-        if (flowJobId === j.id) destroyFlowView();
         rmSync(path(j) + ".image", { force: true });
         rmSync(path(j), { force: true });
         rmSync(path(j) + ".part", { force: true });
@@ -998,6 +848,44 @@ async function start() {
           });
         else await completeReset(store, v.email, v.code, v.password);
         return snapshot();
+      case "profilePhoto": {
+        const cloud = accounts.cloud;
+        if (!cloud || !store.ready) throw Error("Sign in to update your photo.");
+        let photo = null;
+        if (!v?.remove) {
+          const result = await dialog.showOpenDialog(win, {
+            title: "Choose profile photo",
+            properties: ["openFile"],
+            filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png"] }],
+          });
+          if (result.canceled) return snapshot();
+          const file = result.filePaths[0];
+          if ((await stat(file)).size > 10 * 1024 * 1024)
+            throw Error("Choose a JPG or PNG under 10 MB.");
+          const image = nativeImage.createFromPath(file);
+          if (image.isEmpty()) throw Error("Could not read that image.");
+          const { width, height } = image.getSize();
+          const side = Math.min(width, height);
+          const avatar = image.crop({
+            x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2),
+            width: side, height: side,
+          }).resize({ width: 192, height: 192, quality: "best" });
+          photo = "data:image/jpeg;base64," + avatar.toJPEG(86).toString("base64");
+        }
+        if (accounts.cloud !== cloud) throw Error("Account changed. Try again.");
+        if (syncing) throw Error("Wait for cloud sync to finish, then try again.");
+        syncing = true;
+        syncError = "";
+        try {
+          if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+          await saveProfilePhoto(store, cloud, photo);
+          if (accounts.cloud === cloud)
+            setAccounts({ ...accounts, cloud: { ...cloud, photo } });
+        } finally {
+          finishSync();
+        }
+        return snapshot();
+      }
       case "sync":
         if (api.ready) {
           remoteGoogle = await api.googleConfig().catch(() => null);
@@ -1032,6 +920,33 @@ async function start() {
         } catch {}
         return { cpu, memUsed, memTotal, diskUsed, diskTotal };
       }
+      case "clipFullscreen":
+        return;
+      case "saveClip": {
+        if (!j?.local) throw Error("Video unavailable.");
+        const name = j.title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 80) || "AutoPush";
+        const result = await dialog.showSaveDialog(win, {
+          defaultPath: join(app.getPath("downloads"), name + ".mp4"),
+          filters: [{ name: "MP4 video", extensions: ["mp4"] }],
+        });
+        if (!result.canceled && result.filePath) await copyFile(path(j), result.filePath);
+        return;
+      }
+      case "sendClip": {
+        if (!j?.local) throw Error("Video unavailable.");
+        const link = v.link && j.video && ["public", "unlisted"].includes(j.visibility)
+          ? encodeURIComponent("https://youtu.be/" + j.video) : "";
+        const destinations = new Map([
+          ["WhatsApp", "https://web.whatsapp.com/" + (link ? "send?text=" + link : "")],
+          ["Telegram", link ? "https://t.me/share/url?url=" + link : "https://web.telegram.org/"],
+          ["Instagram", "https://www.instagram.com/direct/inbox/"],
+          ["Gmail", "https://mail.google.com/mail/?view=cm&fs=1&body=" + link],
+        ]);
+        const url = destinations.get(v.app);
+        if (!url) throw Error("Unknown sharing destination.");
+        await shell.openExternal(url);
+        return;
+      }
       case "show":
         if (j?.local) shell.showItemInFolder(path(j));
         return;
@@ -1054,7 +969,6 @@ async function start() {
       googleClient = { client_id: remoteGoogle.clientId, remote: true };
   }
   await restoreCloud();
-  await checkFlowSession();
   win.loadFile(join(import.meta.dirname, "../dist/index.html"));
   save();
   void run();

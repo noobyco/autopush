@@ -77,8 +77,6 @@ try {
       const q = new URL(url).searchParams;
       if (q.get("client_id") !== "mock.apps.googleusercontent.com")
         throw Error("Wrong application client");
-      if (signedIn === 2 && q.get("scope") !== "openid email")
-        throw Error("Flow must not request YouTube access");
       const redirect = new URL(q.get("redirect_uri"));
       if (redirect.hostname !== "127.0.0.1" || !q.get("code_challenge"))
         throw Error("Bad redirect");
@@ -120,7 +118,7 @@ try {
       if (url.endsWith("/v1/userinfo"))
         return Response.json({
           sub: "test",
-          email: "flow@example.com",
+          email: "user@example.com",
           email_verified: true,
         });
       if (url.includes("oauth2.googleapis.com")) {
@@ -170,14 +168,11 @@ try {
       ),
     );
   }
-  await page.getByText("Verify environment key").click();
-  await page.getByText("Connected", { exact: true }).waitFor();
+  await page.locator("#key").fill("xai-test-second");
+  await page.getByText("Connect Grok").click();
+  await page.getByText("Authenticated", { exact: true }).waitFor();
   await page.getByText("Back to Studio").click();
   await page.locator(".model-trigger").click();
-  assert.equal(
-    await page.locator(".provider-list [aria-label='Google Flow']").count(),
-    0,
-  );
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.keyboard.press("Escape");
   for (const width of [1280, 375, 768, 820, 1920, 320]) {
@@ -219,7 +214,7 @@ try {
     ]),
   });
   await page.locator(".frame-thumb").waitFor();
-  assert.match(await page.locator(".estimate").innerText(), /9:16/);
+  assert.doesNotMatch(await page.locator(".estimate").innerText(), /9:16/);
   const manage = page
     .getByRole("button", { name: "My settings" })
     .or(page.getByRole("button", { name: "Settings", exact: true }));
@@ -228,24 +223,27 @@ try {
   const side = page.getByRole("navigation", { name: "Settings sections" });
   await manage.click();
   await side.getByText("Providers").click();
-  await detail.getByText("Add Grok").click();
-  await page.locator("#nickname").fill("Work");
-  await page.locator("#key").fill("xai-test-second");
-  await detail.getByLabel("Auto sign-out for new accounts").selectOption("7");
-  await detail.getByText("Connect Grok").click();
-  await detail.getByText(/Work ·/).waitFor();
+  // Existing multi-profile installations can still switch between saved keys.
+  await page.evaluate(async () => {
+    const { grokId } = await window.studio.call("load");
+    await window.studio.call("connectEnvironment");
+    await window.studio.call("switch", { provider: "grok", id: grokId });
+  });
+  await detail.getByText("Authenticated").waitFor();
   await side.getByText("Accounts").click();
   assert.equal(await page.locator(".manager-box").getByText("Grok").count(), 0);
   await page.locator(".manager-list").getByText("YouTube").click();
   await detail
     .getByLabel("Auto sign-out for new accounts")
-    .selectOption("month");
+    .click();
+  await page.getByRole("option", { name: "After 1 month", exact: true }).click();
   await detail.getByText("Add YouTube").click();
 
   await detail.getByText(/Test channel 1/).waitFor();
   await detail
     .getByLabel("Auto sign-out for new accounts")
-    .selectOption("never");
+    .click();
+  await page.getByRole("option", { name: "Never", exact: true }).click();
   await detail.getByText("Add YouTube").click();
   await detail.getByText(/Test channel 2/).waitFor();
   if (process.env.CAPTURE) {
@@ -264,9 +262,6 @@ try {
   await page.keyboard.press("Escape");
   await page.locator("#prompt").fill("test one\n\ntest two");
   await page.locator(".generate").click();
-  await page.locator("#auto").click();
-  await page.getByLabel("Made for kids?").selectOption("no");
-  await page.getByRole("button", { name: "Confirm generation" }).click();
   await page.locator(".render-preview").first().waitFor();
   assert.equal(await page.locator(".render-preview").count(), 2);
   await page.getByText("Cancel", { exact: true }).first().click();
@@ -274,7 +269,7 @@ try {
   await manage.click();
   await side.getByText("Accounts").click();
   await side.getByText("Providers").click();
-  await detail.getByLabel("Disconnect Work").click();
+  await detail.getByLabel("Disconnect My key").click();
   await detail.getByText("Confirm removal").click();
   await detail.getByRole("alert").waitFor();
   await detail.getByRole("button", { name: /Environment/ }).click();
@@ -316,66 +311,6 @@ try {
   await page.getByText("Library", { exact: true }).click();
   assert.equal(await page.locator("article video").count(), 2);
   console.log("Video editing passed");
-  await page.getByText("Studio", { exact: true }).click();
-  await page.getByLabel("Choose provider and model").click();
-  assert.equal(
-    await page.locator(".provider-list [aria-label='Google Flow']").count(),
-    0,
-  );
-  await page.getByLabel("Add provider", { exact: true }).click();
-  await page.locator(".manager-list").getByText("Google Flow").click();
-  await page
-    .getByRole("button", { name: "Sign in with Google", exact: true })
-    .click();
-  await detail.getByText("flow@example.com").waitFor();
-  await page.getByText("Back to Studio").click();
-  await page.locator(".model-trigger").click();
-  await page.getByRole("button", { name: "Google Flow", exact: true }).click();
-  const menu = page.locator(".model-menu");
-  assert.equal(await menu.getByLabel("Duration").locator("button").count(), 8);
-  await menu.getByLabel("Google AI plan").selectOption("Ultra");
-  assert.equal(await menu.getByLabel("Duration").locator("button").count(), 13);
-  await page.keyboard.press("Control+2");
-  await menu.getByText("Add to favorites").click();
-  await menu.getByLabel("Favorites", { exact: true }).click();
-  assert.equal(await menu.getByText("Omni Flash 1.2").count(), 0);
-  await menu.getByText("Veo 3.1 Lite").click();
-  assert.equal(await menu.getByLabel("Duration").locator("button").count(), 3);
-  assert.equal(await menu.getByText("Apply").count(), 0);
-  await menu.getByText("6 sec", { exact: true }).click();
-  await menu.getByText("16:9", { exact: true }).click();
-  assert.match(
-    await page.locator(".estimate").innerText(),
-    /16:9 · 6s · 720p · Google Flow · Ultra/,
-  );
-  assert.match(
-    await page.locator(".model-trigger").innerText(),
-    /Veo 3.1 Lite/,
-  );
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.keyboard.press("Escape");
-  await page.locator("#prompt").fill("Blue ocean");
-  await page.locator(".generate").click();
-  await app.evaluate(({ shell, clipboard }) => {
-    clipboard.writeText = (text) => {
-      globalThis.copied = text;
-    };
-    shell.openExternal = async (url) => {
-      globalThis.opened = url;
-    };
-  });
-  await page.getByText("Copy prompt and open Flow").click();
-  await page.getByText("Copy prompt and open Flow").waitFor();
-  writeFileSync(dir + "/clip.mp4", mp4);
-  await page.locator("#flow-file").setInputFiles(dir + "/clip.mp4");
-  await dialog.waitFor({ state: "hidden" });
-  assert.deepEqual(
-    await app.evaluate(() => [globalThis.opened, globalThis.copied]),
-    ["https://flow.google.com/", "Blue ocean"],
-  );
-  await page.getByText("Library", { exact: true }).click();
-  assert.equal(await page.locator("article video").count(), 3);
-  console.log("Flow plan limits, browser handoff and import passed");
   await page.getByText("Studio", { exact: true }).click();
   await manage.click();
   await page.getByPlaceholder("Search settings").fill("themes");
@@ -429,13 +364,14 @@ try {
     });
   await page.getByText("Remove Imported").click();
   await appearance.getByLabel("C Matrix").click();
-  await page.getByLabel("Chat width").selectOption("Wide");
+  await page.getByLabel("Chat width").click();
+  await page.getByRole("option", { name: "Wide", exact: true }).click();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.keyboard.press("Escape");
   await page.locator("#prompt").waitFor();
   const before = await page.evaluate(() => window.studio.call("load"));
   assert.equal(before.secure, true);
-  assert.ok(before.grok.find((p) => p.name === "Work").expiresAt > Date.now());
+  assert.ok(before.grok.find((p) => p.name === "My key").expiresAt == null);
   assert.ok(before.youtube[0].expiresAt > Date.now());
   assert.equal(before.youtube[1].expiresAt, null);
   assert.ok(!readFileSync(dir + "/credentials").includes("xai-test-second"));
@@ -455,7 +391,7 @@ try {
   );
   console.log("Settings search, appearance modes and theme persistence passed");
   const after = await reopened.evaluate(() => window.studio.call("load"));
-  for (const field of ["grok", "youtube", "grokId", "youtubeId", "flow"])
+  for (const field of ["grok", "youtube", "grokId", "youtubeId"])
     assert.deepEqual(after[field], before[field]);
   assert.equal(after.googleReady, true);
   console.log("Encrypted accounts and selections survived restart");
@@ -465,28 +401,12 @@ try {
     .or(reopened.getByRole("button", { name: "Settings", exact: true }))
     .first()
     .click();
-  await reopened.getByRole("button", { name: /Providers/ }).click();
-  await reopened.locator(".manager-list").getByText("Google Flow").click();
-  await reopened.getByText("Disconnect Flow").click();
-  await reopened.getByText("Sign in with Google", { exact: true }).waitFor();
-  await reopened.getByText("Back to Studio").click();
-  await reopened.locator(".model-trigger").click();
-  await reopened.getByLabel("Favorites", { exact: true }).click();
-  assert.equal(
-    await reopened.locator(".model-list").getByText("Veo 3.1 Lite").count(),
-    0,
-  );
-  assert.equal(
-    await reopened.locator(".provider-list [aria-label='Google Flow']").count(),
-    0,
-  );
-  console.log("Disconnected provider hidden in Studio and favorites");
   await app.evaluate(() => {
     const now = Date.now();
     Date.now = () => now + 32 * 86400000;
   });
   const expired = await reopened.evaluate(() => window.studio.call("load"));
-  assert.equal(expired.grok.length, 1);
+  assert.equal(expired.grok.length, 2);
   assert.deepEqual(
     expired.youtube.map((p) => p.id),
     ["channel2"],

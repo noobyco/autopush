@@ -1,12 +1,12 @@
+import { Select } from "@/components/ui/select";
 import { Tooltip } from "radix-ui";
 import grokIcon from "./assets/providers/grok.svg";
-import googleIcon from "./assets/providers/google-color.svg";
+import synthesiaIcon from "./assets/providers/synthesia.svg";
+import ltxIcon from "./assets/providers/ltx.svg";
 import { useState } from "react";
 import {
-  AudioLines,
   Check,
   ChevronUp,
-  Orbit,
   Search,
   Star,
   Plus,
@@ -17,6 +17,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { TooltipButton } from "@/components/ui/tooltip-button";
 import {
   InputGroup,
   InputGroupAddon,
@@ -24,19 +25,35 @@ import {
 } from "@/components/ui/input-group";
 
 export const grokModel = "grok-imagine-video-1.5";
-export const flowModel = "google-flow";
+export const synthesiaModel = "synthesia-video";
+export const ltxModel = "ltx-video";
 const grokNames: Record<string, string> = {
   [grokModel]: "Grok Imagine Video 1.5",
   [grokModel + "-lite"]: "Grok Imagine Video 1.5 Lite",
 };
-const flowNames: Record<string, string> = {
-  [flowModel]: "Google Flow",
+const providerNames: Record<string, string> = {
+  [synthesiaModel]: "Synthesia",
+  [ltxModel]: "LTX Video",
 };
 const allNames: Record<string, string> = {
   ...grokNames,
-  ...flowNames,
+  ...providerNames,
 };
-export const isFlow = (id: string) => id === flowModel;
+export type ProviderId = "grok" | "synthesia" | "ltx";
+export const modelProvider = (id: string): ProviderId =>
+  id === synthesiaModel ? "synthesia" : id === ltxModel ? "ltx" : "grok";
+export const providerIcon = (provider: ProviderId) =>
+  provider === "synthesia"
+    ? synthesiaIcon
+    : provider === "ltx"
+      ? ltxIcon
+      : grokIcon;
+export const providerTitle = (provider: ProviderId) =>
+  provider === "synthesia"
+    ? "Synthesia"
+    : provider === "ltx"
+      ? "LTX"
+      : "Grok";
 export const modelName = (id: string) => allNames[id] ?? id;
 type Settings = {
   model: string;
@@ -72,16 +89,18 @@ export function ModelPicker({
   frame,
   accounts,
   grokConnected,
+  synthesiaConnected = false,
+  ltxConnected = false,
 }: {
   value: Settings;
   update: (s: Settings) => void;
   frame: boolean;
   accounts: () => void;
   grokConnected: boolean;
+  synthesiaConnected?: boolean;
+  ltxConnected?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [resOpen, setResOpen] = useState(false);
-  const [resHover, setResHover] = useState<string | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favorites, setFavorites] = useState(() =>
     Object.keys(allNames).filter(
@@ -90,7 +109,12 @@ export function ModelPicker({
   );
   const starred = favorites.includes(value.model);
   const [search, setSearch] = useState("");
-  const flow = isFlow(value.model);
+  const connectedMap: Record<ProviderId, boolean> = {
+    grok: grokConnected,
+    synthesia: synthesiaConnected,
+    ltx: ltxConnected,
+  };
+  const activeProvider = modelProvider(value.model);
   const options = choices(value.model);
   function choose(id: string) {
     const opts = choices(id);
@@ -105,13 +129,19 @@ export function ModelPicker({
         : "720p",
     });
   }
-  const models = Object.keys(allNames).filter(
-    (id) =>
-      (isFlow(id) ? true : grokConnected) &&
-      (favoritesOnly ? favorites.includes(id) : isFlow(id) === flow) &&
-      allNames[id].toLowerCase().includes(search.trim().toLowerCase()),
-  );
-  const Icon = flow ? Orbit : AudioLines;
+  const models = Object.keys(allNames).filter((id) => {
+    const prov = modelProvider(id);
+    return (
+      connectedMap[prov] &&
+      (favoritesOnly ? favorites.includes(id) : prov === activeProvider) &&
+      allNames[id].toLowerCase().includes(search.trim().toLowerCase())
+    );
+  });
+  const providers: { id: ProviderId; label: string; defaultModel: string }[] = [
+    { id: "grok", label: "Grok", defaultModel: grokModel },
+    { id: "synthesia", label: "Synthesia", defaultModel: synthesiaModel },
+    { id: "ltx", label: "LTX", defaultModel: ltxModel },
+  ];
   return (
     <Popover
       open={open}
@@ -128,7 +158,13 @@ export function ModelPicker({
           aria-label="Choose provider and model"
           className="model-trigger"
         >
-          <Icon />
+          <img
+            src={providerIcon(activeProvider)}
+            width="14"
+            height="14"
+            alt=""
+            className={activeProvider === "grok" ? "grok-logo" : undefined}
+          />
           <span>{modelName(value.model)}</span>
           <ChevronUp />
         </Button>
@@ -158,10 +194,10 @@ export function ModelPicker({
       >
         <Tooltip.Provider delayDuration={250}>
           <div className="provider-list" role="group" aria-label="Providers">
-            <Button
+            <TooltipButton
               variant="ghost"
               size="icon"
-              title="Favorites"
+              tooltip="Favorites"
               aria-label="Favorites"
               aria-pressed={favoritesOnly}
               onClick={() => {
@@ -170,53 +206,48 @@ export function ModelPicker({
               }}
             >
               <Star fill="currentColor" />
-            </Button>
-            {["Grok", "Google"].map(
-              (label, i) =>
-                (i ? true : grokConnected) && (
-                  <Tooltip.Root key={label}>
-                    <Tooltip.Trigger asChild>
-                      <Button
-                        size="icon"
-                        aria-label={label}
-                        variant="ghost"
-                        aria-pressed={!favoritesOnly && flow === !!i}
-                        onClick={() => {
-                          setFavoritesOnly(false);
-                          setSearch("");
-                          choose(
-                            isFlow(value.model) === !!i
-                              ? value.model
-                              : i
-                                ? flowModel
-                                : grokModel,
-                          );
-                        }}
-                      >
-                        <img
-                          src={i ? googleIcon : grokIcon}
-                          width="18"
-                          height="18"
-                          alt=""
-                        />
-                      </Button>
-                    </Tooltip.Trigger>
-                    <Tooltip.Portal>
-                      <Tooltip.Content
-                        side="right"
-                        sideOffset={7}
-                        className="pointer-events-none z-[60] rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md ring-1 ring-border"
-                      >
-                        {label}
-                      </Tooltip.Content>
-                    </Tooltip.Portal>
-                  </Tooltip.Root>
-                ),
-            )}
-            <Button
+            </TooltipButton>
+            {providers
+              .filter((p) => connectedMap[p.id])
+              .map(({ id, label, defaultModel }) => (
+                <Tooltip.Root key={id}>
+                  <Tooltip.Trigger asChild>
+                    <Button
+                      size="icon"
+                      aria-label={label}
+                      variant="ghost"
+                      aria-pressed={!favoritesOnly && activeProvider === id}
+                      onClick={() => {
+                        setFavoritesOnly(false);
+                        setSearch("");
+                        choose(activeProvider === id ? value.model : defaultModel);
+                      }}
+                    >
+                      <img
+                        src={providerIcon(id)}
+                        width="18"
+                        height="18"
+                        alt=""
+                        className={id === "grok" ? "grok-logo" : undefined}
+                      />
+                    </Button>
+                  </Tooltip.Trigger>
+                  <Tooltip.Portal>
+                    <Tooltip.Content
+                      side="right"
+                      sideOffset={7}
+                      className="app-tooltip pointer-events-none z-[100] rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md ring-1 ring-border"
+                    >
+                      {label}
+                    </Tooltip.Content>
+                  </Tooltip.Portal>
+                </Tooltip.Root>
+              ))}
+            <TooltipButton
               variant="ghost"
               size="icon"
-              title="Add provider"
+              tooltip="Add provider"
+              tooltipSide="right"
               aria-label="Add provider"
               onClick={() => {
                 setOpen(false);
@@ -224,7 +255,7 @@ export function ModelPicker({
               }}
             >
               <Plus />
-            </Button>
+            </TooltipButton>
           </div>
         </Tooltip.Provider>
         <div className="model-list">
@@ -239,27 +270,30 @@ export function ModelPicker({
               onChange={(e) => setSearch(e.target.value)}
             />
           </InputGroup>
-          {models.map((id, i) => (
-            <Button
-              key={id}
-              variant="ghost"
-              aria-pressed={value.model === id}
-              onClick={() => choose(id)}
-            >
-              <img
-                className={isFlow(id) ? "" : "grok-logo"}
-                src={isFlow(id) ? googleIcon : grokIcon}
-                alt=""
-                width="16"
-                height="16"
-              />
-              <span>
-                {modelName(id).replace("Grok Imagine Video", "Imagine Video")}
-              </span>
-              {value.model === id && <Check />}
-              <kbd>Ctrl+{i + 1}</kbd>
-            </Button>
-          ))}
+          {models.map((id, i) => {
+            const prov = modelProvider(id);
+            return (
+              <Button
+                key={id}
+                variant="ghost"
+                aria-pressed={value.model === id}
+                onClick={() => choose(id)}
+              >
+                <img
+                  className={prov === "grok" ? "grok-logo" : undefined}
+                  src={providerIcon(prov)}
+                  alt=""
+                  width="16"
+                  height="16"
+                />
+                <span>
+                  {modelName(id).replace("Grok Imagine Video", "Imagine Video")}
+                </span>
+                {value.model === id && <Check />}
+                <kbd>Ctrl+{i + 1}</kbd>
+              </Button>
+            );
+          })}
           {!models.length && (
             <p>
               {favoritesOnly && !favorites.length
@@ -301,68 +335,17 @@ export function ModelPicker({
               </Button>
             ))}
           </div>
-          <Popover
-            open={resOpen}
-            onOpenChange={(v) => {
-              setResOpen(v);
-              if (!v) setResHover(null);
-            }}
-          >
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                className="resolution-trigger"
-                aria-label="Resolution"
-              >
-                <span>Resolution</span>
-                <strong>{value.resolution}</strong>
-                <ChevronUp />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              side="top"
-              align="end"
-              sideOffset={8}
-              collisionPadding={10}
-              className="resolution-popover"
-              aria-label="Select video resolution"
-            >
-              <span className="res-title">Resolution</span>
-              <div
-                className="res-segments"
-                role="group"
-                aria-label="Resolution options"
-                onMouseLeave={() => setResHover(null)}
-              >
-                {options.resolution.map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    className="res-segment"
-                    aria-pressed={value.resolution === v}
-                    onMouseEnter={() => setResHover(v)}
-                    onFocus={() => setResHover(v)}
-                    onClick={() => update({ ...value, resolution: v })}
-                  >
-                    {v}
-                  </button>
-                ))}
-              </div>
-              {(() => {
-                const shown = resHover ?? value.resolution;
-                const info = resolutionMeta[shown] ?? {
-                  title: shown,
-                  desc: "Output resolution for generated videos.",
-                };
-                return (
-                  <div className="res-desc">
-                    <strong>{info.title}</strong>
-                    <p>{info.desc}</p>
-                  </div>
-                );
-              })()}
-            </PopoverContent>
-          </Popover>
+          <div className="resolution-choice">
+            <span>Resolution</span>
+            <Select
+              label="Resolution"
+              value={value.resolution}
+              options={options.resolution.map((key) => [
+                key, resolutionMeta[key].title, resolutionMeta[key].desc,
+              ])}
+              onValueChange={(resolution) => update({ ...value, resolution })}
+            />
+          </div>
         </div>
         <footer>
           <div role="group" aria-label="Aspect ratio">
@@ -388,7 +371,7 @@ export function ModelPicker({
               accounts();
             }}
           >
-            {flow ? "Google Flow" : "Grok API"} <ChevronUp />
+            {providerTitle(activeProvider)} API <ChevronUp />
           </Button>
         </footer>
       </PopoverContent>

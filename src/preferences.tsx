@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
+  Info,
   ChevronRight,
   Palette,
   Plug,
@@ -21,15 +22,13 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { TooltipButton } from "@/components/ui/tooltip-button";
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group";
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import palettes from "./themes.json";
 import "./preferences.css";
@@ -163,6 +162,7 @@ const initial = {
   motion: false,
   contrast: 0,
   glass: 100,
+  fullscreenBlur: 65,
 };
 function read() {
   try {
@@ -287,6 +287,7 @@ function apply(p: typeof initial) {
     colors = themes[name]?.[mode] ?? palettes.Default[mode];
   el.classList.toggle("dark", mode === "dark");
   el.style.colorScheme = mode;
+  el.style.setProperty("--fullscreen-blur", p.fullscreenBlur * 0.32 + "px");
   el.style.setProperty("--glass", p.glass + "%");
   el.dataset.theme = name;
   el.dataset.motion = p.motion ? "reduced" : "auto";
@@ -322,15 +323,27 @@ apply(read());
 media.addEventListener("change", () => apply(read()));
 
 const sections = [
-  ["General", Settings2, "preferences start studio"],
+  [
+    "General",
+    Settings2,
+    "preferences studio send shortcut notifications archive confirmations clock time updates suggestions",
+    "Application",
+  ],
   [
     "Appearance",
     Palette,
-    "colors themes dark light system width motion interface font typography",
+    "colors themes dark light system width motion interface font typography video fullscreen blur",
+    "Application",
   ],
-  ["Providers", Plug, "grok google flow api models"],
-  ["Accounts", UsersRound, "youtube sign in channel cloud"],
-  ["Saved prompts", Bookmark, "favorites bookmarks"],
+  ["Providers", Plug, "grok synthesia ltx api models", "Connections"],
+  ["Accounts", UsersRound, "youtube sign in channel cloud", "Connections"],
+  ["Saved prompts", Bookmark, "favorites bookmarks", "Workspace"],
+  [
+    "About AutoPush",
+    Info,
+    "version updates metadata release notes download",
+    "System",
+  ],
 ] as const;
 export function isSettings(page: string) {
   return page === "Settings" || sections.some(([label]) => label === page);
@@ -340,11 +353,13 @@ export function Preferences({
   go,
   children,
   modal,
+  hasUpdate,
 }: {
   page: string;
   go: (page: string) => void;
   children: ReactNode;
   modal: string;
+  hasUpdate: boolean;
 }) {
   const [search, setSearch] = useState("");
   const current = page === "Settings" ? "General" : page;
@@ -395,19 +410,32 @@ export function Preferences({
           />
         </InputGroup>
         <div role="navigation" aria-label="Settings sections">
-          {matches.map(([name, Icon]) => (
-            <Button
-              key={name}
-              variant="ghost"
-              aria-current={current === name ? "page" : undefined}
-              onClick={() => {
-                go(name);
-                setSearch("");
-              }}
-            >
-              <Icon />
-              {name}
-            </Button>
+          {[...new Set(matches.map((item) => item[3]))].map((group) => (
+            <section key={group} aria-label={group}>
+              <h2>{group}</h2>
+              {matches
+                .filter((item) => item[3] === group)
+                .map(([name, Icon]) => (
+                  <Button
+                    key={name}
+                    variant="ghost"
+                    aria-current={current === name ? "page" : undefined}
+                    onClick={() => {
+                      go(name);
+                      setSearch("");
+                    }}
+                  >
+                    <Icon />
+                    {name}
+                    {name === "About AutoPush" && hasUpdate && (
+                      <>
+                        <span className="status-dot ml-auto" data-connected="true" aria-hidden="true" />
+                        <span className="sr-only">Update available</span>
+                      </>
+                    )}
+                  </Button>
+                ))}
+            </section>
           ))}
           {!matches.length && <small>No settings found</small>}
         </div>
@@ -417,15 +445,15 @@ export function Preferences({
           <span>Settings</span>
           <ChevronRight />
           <strong>{current}</strong>
-          <Button
+          <TooltipButton
             variant="ghost"
             size="icon"
+            tooltip="Close settings (Esc)"
             aria-label="Close settings"
-            title="Close settings (Esc)"
             onClick={() => go("Studio")}
           >
             <X />
-          </Button>
+          </TooltipButton>
         </div>
         <div className="pref-scroll" key={current}>
           <div className="pref-inner" data-section={current}>
@@ -581,7 +609,6 @@ function Appearance() {
           <Button
             size="sm"
             variant="outline"
-            title="Import a theme JSON file"
             onClick={() => document.getElementById("theme-file")?.click()}
           >
             <Plus />
@@ -637,19 +664,12 @@ function Appearance() {
               ))}
               <label>
                 Font
-                <NativeSelect
-                  aria-label="Theme font"
+                <Select
+                  label="Theme font"
                   value={editor.font || "JetBrains Mono"}
-                  onChange={(e) =>
-                    setEditor({ ...editor, font: e.target.value })
-                  }
-                >
-                  {Object.keys(appFonts).map((f) => (
-                    <NativeSelectOption key={f} value={f}>
-                      {f}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                  options={Object.keys(appFonts).map((font) => [font, font])}
+                  onValueChange={(font) => setEditor({ ...editor, font })}
+                />
               </label>
               {error && <p role="alert">{error}</p>}
               <Button type="submit">Save theme</Button>
@@ -735,8 +755,8 @@ function Appearance() {
         })}
       </div>
       <h2>Interface</h2>
-      {(["contrast", "glass"] as const).map((k) => {
-        const label = k === "contrast" ? "Contrast" : "Glass opacity";
+      {(["contrast", "glass", "fullscreenBlur"] as const).map((k) => {
+        const label = { contrast: "Contrast", glass: "Glass opacity", fullscreenBlur: "Fullscreen video blur" }[k];
         return (
           <div key={k} className="pref-row">
             <div>
@@ -744,14 +764,15 @@ function Appearance() {
               <p>
                 {k === "contrast"
                   ? "Adjust the contrast of borders and secondary text."
-                  : "Change the opacity of menus and dialogs."}
+                  : k === "glass" ? "Change the opacity of menus and dialogs."
+                  : "Blur the workspace behind a fullscreen video."}
               </p>
             </div>
             <div className="actions">
               <input
                 aria-label={label}
                 type="range"
-                min={k === "contrast" ? 0 : 55}
+                min={k === "glass" ? 55 : 0}
                 max={k === "contrast" ? 40 : 100}
                 value={prefs[k]}
                 onChange={(e) => change({ [k]: +e.target.value })}
@@ -774,15 +795,16 @@ function Appearance() {
           <strong>Chat width</strong>
           <p>Set the width of messages and the composer in Studio.</p>
         </div>
-        <NativeSelect
-          aria-label="Chat width"
+        <Select
+          label="Chat width"
           value={prefs.width}
-          onChange={(e) => change({ width: e.target.value })}
-        >
-          {["Comfortable", "Wide", "Full"].map((w) => (
-            <NativeSelectOption key={w}>{w}</NativeSelectOption>
-          ))}
-        </NativeSelect>
+          options={[
+            ["Comfortable", "Comfortable (default)"],
+            ["Wide", "Wide"],
+            ["Full", "Full"],
+          ]}
+          onValueChange={(width) => change({ width })}
+        />
       </div>
       <div className="pref-row">
         <div>
