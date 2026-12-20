@@ -104,11 +104,6 @@
   const checksumLink = document.getElementById("checksum-link");
   const notesLink = document.getElementById("notes-link");
 
-  const assetsCard = document.getElementById("assets-card");
-  const assetsCardDesc = document.getElementById("assets-card-desc");
-  const assetsCountBadge = document.getElementById("assets-count-badge");
-  const assetsList = document.getElementById("assets-list");
-
   const toastEl = document.getElementById("toast");
   const toastMessage = document.getElementById("toast-message");
 
@@ -382,80 +377,6 @@
     versionListbox.hidden = true;
   }
 
-  // Render All Release Assets card
-  function renderAssetsCard(release) {
-    if (!release) {
-      assetsCard.hidden = true;
-      return;
-    }
-
-    const binaries = (release.assets || []).filter((a) => !/SHA256SUMS/i.test(a.name));
-    if (!binaries.length) {
-      assetsCard.hidden = true;
-      return;
-    }
-
-    assetsCardDesc.textContent = `Direct downloads for ${release.tag_name}.`;
-    assetsCountBadge.textContent = `${binaries.length} ${binaries.length === 1 ? "file" : "files"}`;
-    assetsList.textContent = "";
-
-    for (const asset of binaries) {
-      const info = classifyAsset(asset.name);
-      const sz = formatBytes(asset.size);
-
-      const row = document.createElement("div");
-      row.className = "asset-row";
-
-      const left = document.createElement("div");
-      left.className = "asset-info";
-
-      const iconWrap = document.createElement("div");
-      iconWrap.className = "asset-icon-wrap";
-      iconWrap.appendChild(info.icon());
-
-      const textWrap = document.createElement("div");
-      textWrap.className = "asset-text";
-
-      const nameEl = document.createElement("span");
-      nameEl.className = "asset-name";
-      nameEl.textContent = asset.name;
-
-      const metaEl = document.createElement("span");
-      metaEl.className = "asset-meta";
-      metaEl.textContent = sz ? `${info.label} · ${sz}` : info.label;
-
-      textWrap.appendChild(nameEl);
-      textWrap.appendChild(metaEl);
-
-      left.appendChild(iconWrap);
-      left.appendChild(textWrap);
-
-      const right = document.createElement("div");
-      right.className = "asset-actions";
-
-      const badge = document.createElement("span");
-      badge.className = "badge badge-outline badge-sm asset-badge-format";
-      badge.textContent = info.badge;
-
-      const dl = document.createElement("a");
-      dl.className = "btn btn-outline btn-icon-sm";
-      dl.href = asset.browser_download_url;
-      dl.setAttribute("aria-label", `Download ${asset.name}`);
-      dl.title = `Download ${asset.name}`;
-      dl.appendChild(ICONS.download());
-
-      right.appendChild(badge);
-      right.appendChild(dl);
-
-      row.appendChild(left);
-      row.appendChild(right);
-
-      assetsList.appendChild(row);
-    }
-
-    assetsCard.hidden = false;
-  }
-
   // Main state renderer
   function renderReleaseState() {
     const info = OS_GROUPS[selectedGroup].variants.find((v) => v.id === selectedVariant)
@@ -500,7 +421,6 @@
       statusText.hidden = true;
       osNote.hidden = true;
       checksumLink.hidden = true;
-      assetsCard.hidden = true;
       return;
     }
 
@@ -516,7 +436,6 @@
       osNote.hidden = true;
       checksumLink.hidden = true;
       notesLink.href = `https://github.com/${REPO}/releases`;
-      renderAssetsCard(null);
       return;
     }
 
@@ -588,8 +507,6 @@
     } else {
       checksumLink.hidden = true;
     }
-
-    renderAssetsCard(release);
   }
 
   // Event listeners: OS Tabs
