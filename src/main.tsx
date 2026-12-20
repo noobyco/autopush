@@ -1,11 +1,24 @@
-import { useRef, useId, useEffect, useState, type ReactNode } from "react";
+import { ConnectionSettings } from "./connection-settings";
+import googleIcon from "./assets/providers/google-color.svg";
+import grokIcon from "./assets/providers/grok.svg";
+import {
+  ModelPicker,
+  isFlow,
+  modelName,
+  grokModel,
+} from "./model-picker";
+import { FlowEmbed } from "./flow-embed";
+import { StatusPanel } from "./status-panel";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useCallback, useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Sparkles,
-  Layers3,
+  WandSparkles,
   PanelLeft,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRight,
   Pencil,
   Archive,
   ArchiveRestore,
@@ -24,16 +37,12 @@ import {
   RotateCw,
   Upload,
   ExternalLink,
-  Clock3,
-  Ratio,
-  ScanLine,
   Plus,
   ArrowRight,
-  AudioLines,
   X,
-  ListVideo,
+  Search,
   KeyRound,
-  ImagePlus,
+  Paperclip,
   Settings,
   ArrowUp,
   BookOpen,
@@ -56,7 +65,13 @@ import {
 } from "@/components/ui/input-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Empty, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  EmptyDescription,
+} from "@/components/ui/empty";
 import { Separator } from "@/components/ui/separator";
 import {
   Dialog,
@@ -67,6 +82,7 @@ import {
 } from "@/components/ui/dialog";
 import "./index.css";
 import "./studio.css";
+import { Preferences, isSettings } from "./preferences";
 import mark from "./assets/logo.png";
 
 const ideas = [
@@ -76,8 +92,96 @@ const ideas = [
   "A baker cracks a chocolate planet with a silver spoon. A galaxy of tiny glowing stars pours out. Macro lens, soft studio light, crisp ASMR sound.",
   "A glowing koi swims through the reflections on a neon city street at midnight. Low tracking shot, dreamy blue hour, return to the opening frame.",
 ];
-const model = "grok-imagine-video-1.5";
+const welcomeMoves = [
+  "double-jump",
+  "laser",
+  "blue-flame",
+  "blink",
+  "wiggle-tilt",
+  "hop-float",
+] as const;
+function WelcomeLogo() {
+  const [move, setMove] = useState<string>("hop-float");
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setMove((prev) => {
+        const pool = welcomeMoves.filter((m) => m !== prev);
+        return pool[Math.floor(Math.random() * pool.length)];
+      });
+      setTick((n) => n + 1);
+    }, 5200);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <button
+      type="button"
+      className={`welcome-logo move-${move}`}
+      aria-label="AutoPush logo"
+      title="Click for a trick!"
+      onClick={() => {
+        setMove((prev) => {
+          const pool = welcomeMoves.filter((m) => m !== prev);
+          return pool[Math.floor(Math.random() * pool.length)];
+        });
+        setTick((n) => n + 1);
+      }}
+    >
+      <span className="welcome-logo-flame" aria-hidden="true" />
+      <span className="welcome-ground-fire" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="welcome-logo-shadow" aria-hidden="true" />
+      <span className="welcome-logo-burst" aria-hidden="true">
+        <i />
+        <i />
+      </span>
+      <span className="welcome-logo-ring" aria-hidden="true" />
+      <span className="welcome-logo-rig" key={tick}>
+        <img className="welcome-logo-body" src={mark} alt="AutoPush" />
+        <span className="welcome-eye welcome-eye-left" aria-hidden="true" />
+        <span className="welcome-eye welcome-eye-right" aria-hidden="true" />
+        <span className="welcome-eye-glow welcome-eye-glow-left" aria-hidden="true" />
+        <span className="welcome-eye-glow welcome-eye-glow-right" aria-hidden="true" />
+        <span className="welcome-laser welcome-laser-left" aria-hidden="true" />
+        <span className="welcome-laser welcome-laser-right" aria-hidden="true" />
+      </span>
+    </button>
+  );
+}
+function pickGreeting(fullName?: string): [string, string] {
+  const first = (fullName || "").trim().split(/\s+/)[0];
+  const hour = new Date().getHours();
+  const timeWord =
+    hour >= 5 && hour < 12
+      ? "Good morning"
+      : hour >= 12 && hour < 17
+        ? "Good afternoon"
+        : hour >= 17 && hour < 21
+          ? "Good evening"
+          : "Working late";
+  const general: [string, string][] = [
+    [`${timeWord}.`, "What would you like to create?"],
+    ["What would you like to create?", "Describe a scene or start with an idea."],
+    ["Let's make your next Short.", "Write a prompt or pick a starter below."],
+    ["Turn an idea into a Short.", "Keep it punchy — 8 seconds is plenty."],
+    ["Where should we start today?", "Drop a scene, mood, or camera move."],
+  ];
+  if (!first) return general[Math.floor(Math.random() * general.length)];
+  const personal: [string, string][] = [
+    [`${timeWord}, ${first}.`, "What are we creating today?"],
+    [`${timeWord}, ${first}.`, "Describe a scene or start with an idea."],
+    [`Hey ${first}, ready to create?`, "Let's turn your next idea into a Short."],
+    [`Welcome back, ${first}.`, "Drop a prompt or try a quick idea below."],
+  ];
+  const pool = [...personal, general[0]];
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+const model = grokModel;
 const initial = {
+  plan: "Free",
   prompt: "",
   model,
   duration: 8,
@@ -93,6 +197,7 @@ const initial = {
 };
 type Form = typeof initial;
 type Job = Omit<Form, "kids"> & {
+  sourceId?: string;
   image?: string;
   id: string;
   state: string;
@@ -105,6 +210,7 @@ type Job = Omit<Form, "kids"> & {
   grokName?: string;
   resuming?: boolean;
   uploadStarted?: boolean;
+  flowStatus?: string;
 };
 type ChatRecord = {
   id: string;
@@ -118,6 +224,7 @@ type Snapshot = {
   paused: boolean;
   secure: boolean;
   googleReady: boolean;
+  googleRequiresSession?: boolean;
   grok: {
     id: string;
     name: string;
@@ -125,12 +232,14 @@ type Snapshot = {
     external?: boolean;
     expiresAt?: number | null;
   }[];
+  flowSignedIn?: boolean;
   youtube: {
     id: string;
     name: string;
     expiresAt?: number | null;
     external?: boolean;
   }[];
+  hasEnvironmentKey?: boolean;
   grokId?: string;
   youtubeId?: string;
   cloudReady?: boolean;
@@ -238,12 +347,16 @@ function SecretField({
   value,
   onChange,
   autoComplete,
+  placeholder,
+  autoFocus = false,
 }: {
   id: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
   autoComplete?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
 }) {
   const [visible, setVisible] = useState(false);
   return (
@@ -254,13 +367,19 @@ function SecretField({
           id={id}
           type={visible ? "text" : "password"}
           autoComplete={autoComplete}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
         <InputGroupAddon align="inline-end">
           <InputGroupButton
-            size="icon-xs"
-            aria-label={visible ? "Hide password" : "Show password"}
+            size="icon-sm"
+            aria-controls={id}
+            aria-label={
+              (visible ? "Hide " : "Show ") +
+              (id === "key" ? "API key" : "password")
+            }
             onClick={() => setVisible((v) => !v)}
           >
             {visible ? <EyeOff /> : <Eye />}
@@ -271,10 +390,12 @@ function SecretField({
   );
 }
 function App() {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState<{
     file: File;
     url: string;
     ratio: string;
+    kind: "image" | "video";
   }>();
   useEffect(
     () => () => {
@@ -285,33 +406,115 @@ function App() {
   async function chooseFrame(file?: File) {
     if (!file) return;
     setError("");
-    if (
-      !["image/jpeg", "image/png"].includes(file.type) ||
-      file.size > 4194304
-    ) {
-      setError("Select a JPEG or PNG up to 4 MB.");
+    const isVideo = file.type.startsWith("video/");
+    const isImage = file.type.startsWith("image/");
+    if (!isImage && !isVideo) {
+      setError("Select an image (PNG, JPEG, WebP) or video (MP4, WebM, MOV).");
       return;
     }
+    const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+    if (isVideo) {
+      if (file.size > 100 * 1024 * 1024) {
+        setError("Choose a reference video under 100 MB.");
+        return;
+      }
+      const videoUrl = URL.createObjectURL(file);
+      const vid = document.createElement("video");
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = "metadata";
+      try {
+        await new Promise<void>((resolve, reject) => {
+          vid.onloadeddata = () => resolve();
+          vid.onerror = () => reject(Error("Could not read that video."));
+          vid.src = videoUrl;
+        });
+        const w = vid.videoWidth || 16;
+        const h = vid.videoHeight || 9;
+        const d = gcd(w, h);
+        // Also capture the first frame as PNG so Grok image-to-video can use it seamlessly
+        let frameFile = file;
+        let previewUrl = videoUrl;
+        let kind: "image" | "video" = "video";
+        if (w > 0 && h > 0) {
+          const scale = Math.min(1, 1280 / Math.max(w, h));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(w * scale);
+          canvas.height = Math.round(h * scale);
+          canvas.getContext("2d")?.drawImage(vid, 0, 0, canvas.width, canvas.height);
+          const blob = await new Promise<Blob | null>((res) =>
+            canvas.toBlob(res, "image/jpeg", 0.9),
+          );
+          if (blob && blob.size <= 4194304) {
+            frameFile = new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", {
+              type: "image/jpeg",
+            });
+            URL.revokeObjectURL(videoUrl);
+            previewUrl = URL.createObjectURL(frameFile);
+            kind = "image";
+          }
+        }
+        setFrame({
+          file: frameFile,
+          url: previewUrl,
+          ratio: w / d + ":" + h / d,
+          kind,
+        });
+      } catch {
+        URL.revokeObjectURL(videoUrl);
+        setError("Could not read that video.");
+      }
+      return;
+    }
+    const imgUrl = URL.createObjectURL(file);
     const img = new Image();
-    img.src = URL.createObjectURL(file);
+    img.src = imgUrl;
     try {
       await img.decode();
-      const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
       const d = gcd(img.width, img.height);
+      let finalFile = file;
+      let finalUrl = imgUrl;
+      if (
+        !["image/jpeg", "image/png"].includes(file.type) ||
+        file.size > 4194304
+      ) {
+        const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise<Blob | null>((res) =>
+          canvas.toBlob(res, "image/jpeg", 0.88),
+        );
+        if (!blob || blob.size > 4194304) {
+          throw Error("Image is too large even after compression (max 4 MB).");
+        }
+        finalFile = new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", {
+          type: "image/jpeg",
+        });
+        URL.revokeObjectURL(imgUrl);
+        finalUrl = URL.createObjectURL(finalFile);
+      }
       setFrame({
-        file,
-        url: img.src,
+        file: finalFile,
+        url: finalUrl,
         ratio: img.width / d + ":" + img.height / d,
+        kind: "image",
       });
-    } catch {
-      URL.revokeObjectURL(img.src);
-      setError("Could not read that image.");
+    } catch (e) {
+      URL.revokeObjectURL(imgUrl);
+      setError(
+        e instanceof Error && e.message
+          ? e.message
+          : "Could not read that image.",
+      );
     }
   }
   const [data, setData] = useState<Snapshot>({
     jobs: [],
     paused: false,
     grok: [],
+    flowSignedIn: false,
     youtube: [],
     secure: false,
     googleReady: false,
@@ -340,6 +543,42 @@ function App() {
     "signin" | "signup" | "forgot" | "reset"
   >("signin");
   const [panel, setPanel] = useState(true);
+  const [railWidth, setRailWidth] = useState(() => {
+    const saved = Number(localStorage.getItem("sidebarWidth"));
+    return Number.isFinite(saved) && saved >= 200 && saved <= 440 ? saved : 264;
+  });
+  const [resizing, setResizing] = useState(false);
+  function startResizeRail(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = railWidth;
+    setResizing(true);
+    let current = startW;
+    const onMove = (ev: PointerEvent) => {
+      current = Math.min(440, Math.max(200, startW + (ev.clientX - startX)));
+      setRailWidth(current);
+    };
+    const onUp = () => {
+      setResizing(false);
+      localStorage.setItem("sidebarWidth", String(Math.round(current)));
+      try {
+        target.releasePointerCapture(e.pointerId);
+      } catch {}
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+  const [statusOpen, setStatusOpen] = useState(
+    () => localStorage.getItem("statusPanel") !== "0",
+  );
+  const fetchStats = useCallback(
+    () => window.studio.call("stats").then((s: any) => s ?? null),
+    [],
+  );
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState("");
@@ -438,31 +677,75 @@ function App() {
         Math.max(a.updated, groups.get(a.id)?.[0]?.created || 0),
     );
   function closeSidebar() {
-    if (modal === "Chat history") show();
-    else setPanel(false);
+    setPanel(false);
   }
+  const navTabs = (
+    <nav className="icon-nav" aria-label="Workspace views">
+      {[
+        ["Studio", Clapperboard],
+        ["Editor", WandSparkles],
+        ["Library", Library],
+      ].map(([name, Icon]) => (
+        <Button
+          variant="ghost"
+          key={String(name)}
+          className="icon-tab"
+          aria-label={String(name)}
+          aria-current={tab === name ? "page" : undefined}
+          onClick={() => go(String(name))}
+        >
+          <Icon />
+          <span className="icon-tab-label">{String(name)}</span>
+        </Button>
+      ))}
+    </nav>
+  );
   const sidebar = (
     <div className="history">
-      <div className="row">
-        <Button variant="outline" aria-label="Start new chat" onClick={newChat}>
-          <Plus />
-          New chat
-        </Button>
+      <div className="rail-brand">
         <Button
-          size="icon"
+          size="icon-sm"
           variant="ghost"
           aria-label="Close chat sidebar"
           onClick={closeSidebar}
         >
           <PanelLeftClose />
         </Button>
+        <div className="rail-logo">
+          <img src={mark} width={22} height={22} alt="" />
+          <span>AutoPush</span>
+        </div>
       </div>
-      <Input
-        aria-label="Search chats"
-        placeholder="Search chats"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
+      <Button
+        variant="outline"
+        className="rail-new-chat"
+        aria-label="Start new chat"
+        onClick={newChat}
+      >
+        <Plus />
+        New chat
+      </Button>
+      <InputGroup className="rail-search">
+        <InputGroupAddon>
+          <Search />
+        </InputGroupAddon>
+        <InputGroupInput
+          aria-label="Search chats"
+          placeholder="Search chats…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {search && (
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              aria-label="Clear search"
+              onClick={() => setSearch("")}
+            >
+              <X />
+            </InputGroupButton>
+          </InputGroupAddon>
+        )}
+      </InputGroup>
       <div className="row">
         <strong>{archived ? "Archived" : "Chats"}</strong>
         <Button
@@ -513,7 +796,8 @@ function App() {
               key={c.id}
               data-active={activeId === c.id}
             >
-              <button
+              <Button
+                variant="ghost"
                 title={titleOf(c)}
                 className="chat-name"
                 onClick={() => {
@@ -521,8 +805,8 @@ function App() {
                   selectChat(c.id);
                 }}
               >
-                {titleOf(c)}
-              </button>
+                <span className="truncate">{titleOf(c)}</span>
+              </Button>
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -555,7 +839,8 @@ function App() {
           <Settings />
           My settings
         </Button>
-        <button
+        <Button
+          variant="ghost"
           type="button"
           className="account-chip"
           onClick={() => show("AutoPush account")}
@@ -574,7 +859,7 @@ function App() {
             </small>
           </span>
           <ChevronUp />
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -601,7 +886,10 @@ function App() {
     setModal(name);
   };
   const go = (name: string) => {
-    if (name === "Library" && tab === "Library") return;
+    if (name === "Library" && tab === "Library") {
+      show();
+      return;
+    }
     show();
     setLimit(30);
     setTab(name);
@@ -626,12 +914,21 @@ function App() {
       });
       if (!localStorage.getItem("onboarded")) {
         localStorage.setItem("onboarded", "1");
-        if (!state.grok.length && !state.youtube.length) show("Accounts");
+        if (
+          !state.grok.length &&
+          !state.flowSignedIn &&
+          !state.youtube.length
+        )
+          show("Get started");
       }
     });
     return off;
   }, []);
   const cloudId = data.cloud?.email || "";
+  const greeting = useMemo(
+    () => pickGreeting(data.cloud?.name || data.cloud?.email?.split("@")[0]),
+    [activeId, data.cloud?.name, cloudId],
+  );
   useEffect(() => {
     if (!cloudId) return;
     setRecords(data.chats || []);
@@ -669,6 +966,10 @@ function App() {
           action === "sync" ||
           action === "logout")
       ) {
+        if (action !== "sync") {
+          setSourceId("");
+          setInstruction("");
+        }
         setRecords(next.chats || []);
         setSaved(next.saved || []);
         setActiveId(next.activeChat || "legacy");
@@ -684,21 +985,31 @@ function App() {
       if (action === "connect") setConnecting(false);
     }
   }
+  const flowSelected = isFlow(form.model);
   const count = form.prompt.split(/\n\s*\n/).filter((s) => s.trim()).length;
+  const rateMap: Record<string, Record<string, number>> = {
+    [model]: { "480p": 0.08, "720p": 0.14, "1080p": 0.25 },
+    [model + "-lite"]: { "480p": 0.02, "720p": 0.03, "1080p": 0.14 },
+  };
   const price = (
     count *
     form.duration *
-    ((form.model === model
-      ? { "480p": 0.08, "720p": 0.14, "1080p": 0.25 }
-      : { "480p": 0.02, "720p": 0.03, "1080p": 0.14 })[form.resolution] || 0)
+    (rateMap[form.model]?.[form.resolution] || 0)
   ).toFixed(2);
-  const pending = data.jobs.filter((j) =>
-    ["Generating", "Queued", "Uploading"].includes(j.state),
-  );
+  const [sourceId, setSourceId] = useState("");
+  const [instruction, setInstruction] = useState("");
+  const [editModel, setEditModel] = useState("grok-imagine-video");
+  const clips = data.jobs.filter((j) => j.local);
+  const source = clips.find((j) => j.id === sourceId);
+  function openEditor(j: Job) {
+    setSourceId(j.id);
+    setInstruction("");
+    go("Editor");
+  }
   const library = tab === "Library";
   const results = data.jobs.filter(
     (j) =>
-      (library ? j.local : !["Uploaded", "Ready"].includes(j.state)) &&
+      j.local &&
       [j.prompt, j.state, j.title]
         .join(" ")
         .toLowerCase()
@@ -735,6 +1046,22 @@ function App() {
     </p>
   );
   const grok = data.grok.find((p) => p.id === data.grokId);
+  const flowSignedIn = !!data.flowSignedIn;
+  const available = flowSelected ? true : !!grok;
+  useEffect(() => {
+    if (available) return;
+    if (grok)
+      update({
+        model,
+        resolution: "720p",
+        duration: 8,
+        aspect_ratio: "9:16",
+        auto: false,
+      });
+  }, [available, !!grok, activeId]);
+  useEffect(() => {
+    void window.studio.call("flowAccountStatus").catch(() => {});
+  }, []);
   const channel = data.youtube.find((p) => p.id === data.youtubeId);
   const profileLabel = (
     p: { name: string; id: string; suffix?: string },
@@ -789,7 +1116,7 @@ function App() {
     setNickname("");
     setAdding(view);
   }
-  const accountPanel = adding ? (
+  const grokForm = adding ? (
     <form
       onSubmit={(e) => {
         e.preventDefault();
@@ -799,18 +1126,15 @@ function App() {
       }}
     >
       <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="key">xAI API key</FieldLabel>
-          <Input
-            id="key"
-            autoFocus
-            type="password"
-            autoComplete="off"
-            placeholder="xai-…"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-          />
-        </Field>
+        <SecretField
+          id="key"
+          label="xAI API key"
+          autoFocus
+          autoComplete="off"
+          placeholder="xai-…"
+          value={secret}
+          onChange={setSecret}
+        />
         <Field>
           <FieldLabel htmlFor="nickname">Account name (optional)</FieldLabel>
           <Input
@@ -831,126 +1155,112 @@ function App() {
           >
             Back
           </Button>
-          <Button type="submit" disabled={busy || !secret.trim()}>
+          <Button
+            type="submit"
+            disabled={busy || !data.secure || !secret.trim()}
+          >
             {busy ? "Connecting…" : "Connect Grok"}
           </Button>
         </div>
       </FieldGroup>
     </form>
-  ) : (
+  ) : null;
+  function connections(provider: "grok" | "youtube") {
+    return (
+      data[provider].length > 0 && (
+        <section key={provider} className="connections">
+          <h3>{provider === "grok" ? "Grok" : "YouTube"}</h3>
+          {data[provider].map((item) => {
+            const active =
+              item.id === (provider === "grok" ? data.grokId : data.youtubeId);
+            const current = { provider, id: item.id };
+            return (
+              <div className="connection" key={item.id}>
+                <Button
+                  variant="ghost"
+                  type="button"
+                  className="identity"
+                  disabled={busy}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setRemoving("");
+                    void call("switch", current);
+                  }}
+                >
+                  <span>
+                    <strong>{profileLabel(item, provider)}</strong>
+                    <small>
+                      {item.external
+                        ? "From XAI_API_KEY"
+                        : item.expiresAt
+                          ? "Until " +
+                            new Date(item.expiresAt).toLocaleString(undefined, {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            })
+                          : "No expiry"}
+                    </small>
+                  </span>
+                  {active && <Check aria-label="Selected" />}
+                </Button>
+                {!item.external && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={busy}
+                    aria-label={"Disconnect " + item.name}
+                    onClick={() =>
+                      setRemoving(removing === item.id ? "" : item.id)
+                    }
+                  >
+                    <Unlink />
+                  </Button>
+                )}
+                {removing === item.id && (
+                  <div className="row removal">
+                    <Button variant="ghost" onClick={() => setRemoving("")}>
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      disabled={busy}
+                      onClick={() =>
+                        call("disconnect", current, () => {
+                          setRemoving("");
+                          if (
+                            provider === "youtube" &&
+                            data.youtube.length === 1
+                          )
+                            update({ auto: false });
+                        })
+                      }
+                    >
+                      Confirm removal
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )
+    );
+  }
+  const googleUnavailable = !data.googleReady ? (
+    <small>Google sign-in is unavailable in this build.</small>
+  ) : data.googleRequiresSession && !data.cloud ? (
+    <Button variant="outline" onClick={() => show("AutoPush account")}>
+      Sign in to AutoPush
+    </Button>
+  ) : null;
+  const connectionNotice = (
     <>
-      <div className="add-accounts">
-        <Button
-          disabled={busy || !data.secure}
-          variant="outline"
-          onClick={() => begin(true)}
-        >
-          <KeyRound />
-          Add Grok
-        </Button>
-        <Button
-          disabled={busy || !data.secure || !data.googleReady}
-          variant="outline"
-          onClick={() => call("connect", { term })}
-        >
-          <Youtube />
-          Add YouTube
-        </Button>
-      </div>
-      {durationField}
       {!data.secure && (
         <p role="alert">
-          Unlock your system keyring and restart AutoPush to save accounts.
+          Unlock your system keyring and restart AutoPush to connect accounts.
         </p>
       )}
-      {!data.googleReady && (
-        <small>YouTube sign-in is unavailable in this build.</small>
-      )}
-      {connecting && (
-        <p role="status">
-          Choose a channel in your browser to finish signing in.
-        </p>
-      )}
-      {(["grok", "youtube"] as const).map(
-        (provider) =>
-          data[provider].length > 0 && (
-            <section key={provider} className="connections">
-              <h3>{provider === "grok" ? "Grok" : "YouTube"}</h3>
-              {data[provider].map((item) => {
-                const active =
-                  item.id ===
-                  (provider === "grok" ? data.grokId : data.youtubeId);
-                const current = { provider, id: item.id };
-                return (
-                  <div className="connection" key={item.id}>
-                    <button
-                      type="button"
-                      className="identity"
-                      disabled={busy}
-                      aria-pressed={active}
-                      onClick={() => {
-                        setRemoving("");
-                        void call("switch", current);
-                      }}
-                    >
-                      <span>
-                        <strong>{profileLabel(item, provider)}</strong>
-                        <small>
-                          {item.external
-                            ? "From XAI_API_KEY"
-                            : item.expiresAt
-                              ? "Until " +
-                                new Date(item.expiresAt).toLocaleString(
-                                  undefined,
-                                  { dateStyle: "medium", timeStyle: "short" },
-                                )
-                              : "No expiry"}
-                        </small>
-                      </span>
-                      {active && <Check aria-label="Selected" />}
-                    </button>
-                    {!item.external && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        disabled={busy}
-                        aria-label={"Disconnect " + item.name}
-                        onClick={() =>
-                          setRemoving(removing === item.id ? "" : item.id)
-                        }
-                      >
-                        <Unlink />
-                      </Button>
-                    )}
-                    {removing === item.id && (
-                      <div className="row removal">
-                        <Button variant="ghost" onClick={() => setRemoving("")}>
-                          Cancel
-                        </Button>
-                        <Button
-                          variant="destructive"
-                          disabled={busy}
-                          onClick={() =>
-                            call("disconnect", current, () => {
-                              setRemoving("");
-                              if (
-                                provider === "youtube" &&
-                                data.youtube.length === 1
-                              )
-                                update({ auto: false });
-                            })
-                          }
-                        >
-                          Confirm removal
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </section>
-          ),
-      )}
+      {notice}
     </>
   );
   const publishing = (
@@ -1055,7 +1365,8 @@ function App() {
   ) : (
     saved.map((p) => (
       <div className="row" key={p}>
-        <button
+        <Button
+          variant="ghost"
           className="saved"
           onClick={() => {
             update({ prompt: p });
@@ -1063,7 +1374,7 @@ function App() {
           }}
         >
           {p}
-        </button>
+        </Button>
         <Button
           variant="ghost"
           aria-label="Remove prompt"
@@ -1075,84 +1386,283 @@ function App() {
     ))
   );
   const review = modal === "Confirm generation";
-  const output = selected && (
-    <video
-      controls
-      playsInline
-      preload="metadata"
-      src={"clip://" + selected.id + "/video.mp4"}
-    />
-  );
   return (
     <>
-      <header>
-        <div className="bar">
-          <div className="brand">
-            <img src={mark} width={34} height={34} alt="" />
-            AutoPush
-          </div>
-          <nav>
-            {[
-              ["Studio", Clapperboard],
-              ["Queue", Layers3],
-              ["Library", Library],
-            ].map(([name, Icon]) => (
-              <Button
-                variant="ghost"
-                key={String(name)}
-                aria-current={tab === name ? "page" : undefined}
-                onClick={() => go(String(name))}
-              >
-                <Icon />
-                {String(name)}
-                {name === "Queue" && pending.length > 0 && (
-                  <Badge>{pending.length}</Badge>
-                )}
-              </Button>
-            ))}
-          </nav>
-          <div className="actions">
-            <Button
-              className="profile"
-              aria-label="Accounts"
-              title={grok?.name || "Accounts"}
-              variant="outline"
-              onClick={() => show("Accounts")}
-            >
-              <UsersRound />
-              <span>{grok?.name || "Accounts"}</span>
-            </Button>
-          </div>
-        </div>
-      </header>
-      <main
-        className={tab === "Studio" ? "workspace" : library ? "library" : ""}
-      >
-        {tab === "Settings" ? (
-          <section className="settings">
-            <h1>Settings</h1>
-            <div className="row">
-              <h2>
-                <UsersRound />
-                Accounts
-              </h2>
-              <Button variant="outline" onClick={() => show("Accounts")}>
-                Manage accounts
-              </Button>
+      {!isSettings(tab) && tab !== "Studio" && (
+        <header>
+          <div className="bar">
+            <div className="brand">
+              <img src={mark} width={26} height={26} alt="" />
+              AutoPush
             </div>
-            {grok && accountPicker("grok")}
-            {channel && accountPicker("youtube")}
-            <h2>
-              <Bookmark />
-              Saved prompts
-            </h2>
-            {savedList}
-          </section>
+            {navTabs}
+          </div>
+        </header>
+      )}
+      <main
+        data-status-open={tab === "Studio" && statusOpen ? "true" : undefined}
+        className={
+          isSettings(tab)
+            ? "settings-main"
+            : tab === "Studio"
+              ? "workspace"
+              : library
+                ? "library"
+                : ""
+        }
+      >
+        {isSettings(tab) ? (
+          <Preferences page={tab} go={go} modal={modal}>
+            {tab === "Providers" || tab === "Accounts" ? (
+              <ConnectionSettings
+                key={tab}
+                busy={busy}
+                onSelect={() => begin(false)}
+                notice={connectionNotice}
+                refresh={() => call("load")}
+                kind={tab === "Providers" ? "provider" : "account"}
+                entries={
+                  tab === "Providers"
+                    ? [
+                        {
+                          name: "Grok",
+                          icon: (
+                            <img
+                              src={grokIcon}
+                              className="dark:invert"
+                              alt=""
+                              width="20"
+                            />
+                          ),
+                          summary: grok?.name || "xAI API key",
+                          connected: !!grok,
+                          description:
+                            "Generate and edit videos directly in Studio using your xAI API key.",
+                          add: () => begin(true),
+                          content: (
+                            <>
+                              {connections("grok")}
+                              {adding ? (
+                                grokForm
+                              ) : (
+                                <div className="actions wrap">
+                                  <Button
+                                    disabled={busy || !data.secure}
+                                    onClick={() => begin(true)}
+                                  >
+                                    <Plus />
+                                    Add Grok
+                                  </Button>
+                                  {data.hasEnvironmentKey && (
+                                    <Button
+                                      variant="outline"
+                                      disabled={!data.secure || busy}
+                                      onClick={() => call("connectEnvironment")}
+                                    >
+                                      Verify environment key
+                                    </Button>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          ),
+                        },
+                        {
+                          name: "Google",
+                          icon: <img src={googleIcon} alt="" width="20" />,
+                          summary: flowSignedIn
+                            ? "Signed in · Google Flow"
+                            : "Sign in for Google Flow",
+                          connected: flowSignedIn,
+                          description:
+                            "Sign in to the Google account you want Google Flow to open with inside Studio.",
+                          add: () =>
+                            void call("flowSignIn", {
+                              switchAccount: flowSignedIn,
+                            }),
+                          content: (
+                            <div className="actions">
+                              {flowSignedIn ? (
+                                <>
+                                  <Button
+                                    variant="outline"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void call("flowSignIn", {
+                                        switchAccount: true,
+                                      })
+                                    }
+                                  >
+                                    Switch Google account
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void call("flowAccountStatus")
+                                    }
+                                  >
+                                    <RotateCw />
+                                    Check status
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    disabled={busy}
+                                    onClick={() => void call("flowSignOut")}
+                                  >
+                                    <LogOut />
+                                    Sign out
+                                  </Button>
+                                </>
+                              ) : (
+                                <Button
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void call("flowSignIn", {
+                                      switchAccount: false,
+                                    })
+                                  }
+                                >
+                                  Sign in with Google
+                                </Button>
+                              )}
+                            </div>
+                          ),
+                        },
+                      ]
+                    : [
+                        {
+                          name: "AutoPush",
+                          icon: <img src={mark} width="20" alt="" />,
+                          summary: data.cloud?.email || "Cloud account",
+                          connected: !!data.cloud,
+                          description:
+                            "Back up your videos, chats and saved prompts across devices.",
+                          add: () => show("AutoPush account"),
+                          content: (
+                            <>
+                              {data.cloud && <strong>{data.cloud.name}</strong>}
+                              <Button
+                                variant="outline"
+                                onClick={() => show("AutoPush account")}
+                              >
+                                {data.cloud ? "Manage account" : "Sign in"}
+                              </Button>
+                            </>
+                          ),
+                        },
+                        {
+                          name: "YouTube",
+                          icon: <Youtube />,
+                          summary: channel?.name || "Publishing",
+                          connected: !!channel,
+                          description:
+                            "Connect a channel to publish videos. Choose the active channel for new uploads.",
+                          content: (
+                            <>
+                              {connections("youtube")}
+                              {googleUnavailable || (
+                                <>
+                                  {durationField}
+                                  <Button
+                                    disabled={busy || !data.secure}
+                                    onClick={() => call("connect", { term })}
+                                  >
+                                    <Plus />
+                                    {connecting
+                                      ? "Waiting for Google…"
+                                      : "Add YouTube"}
+                                  </Button>
+                                </>
+                              )}
+                            </>
+                          ),
+                        },
+                      ]
+                }
+              />
+            ) : tab === "Saved prompts" ? (
+              <section className="settings">{savedList}</section>
+            ) : (
+              <>
+                <h2>Workspace</h2>
+                <div className="pref-row">
+                  <div>
+                    <strong>Video providers</strong>
+                    <p>
+                      {Number(!!grok) + Number(flowSignedIn)} connected · Choose
+                      which models are available in Studio.
+                    </p>
+                  </div>
+                  <Button variant="outline" onClick={() => go("Providers")}>
+                    Manage providers
+                    <ArrowRight />
+                  </Button>
+                </div>
+                {grok && (
+                  <div className="pref-row">
+                    <div>
+                      <strong>Grok account</strong>
+                      <p>Used for new generations and edits.</p>
+                    </div>
+                    {accountPicker("grok")}
+                  </div>
+                )}
+                <h2>Publishing</h2>
+                <div className="pref-row">
+                  <div>
+                    <strong>YouTube</strong>
+                    <p>
+                      {channel
+                        ? "Choose the channel for new uploads."
+                        : "Connect a channel to publish your videos."}
+                    </p>
+                  </div>
+                  {channel ? (
+                    accountPicker("youtube")
+                  ) : (
+                    <Button variant="outline" onClick={() => go("Accounts")}>
+                      Manage accounts
+                    </Button>
+                  )}
+                </div>
+                <h2>Library</h2>
+                <div className="pref-row">
+                  <div>
+                    <strong>Saved prompts</strong>
+                    <p>{saved.length} saved in your workspace</p>
+                  </div>
+                  <Button variant="outline" onClick={() => go("Saved prompts")}>
+                    View prompts
+                    <ArrowRight />
+                  </Button>
+                </div>
+              </>
+            )}
+            {!modal && tab !== "Providers" && tab !== "Accounts" && notice}
+          </Preferences>
         ) : tab === "Studio" ? (
           <>
-            <div className={panel ? "rail" : "rail collapsed"}>
+            <div
+              className={panel ? "rail" : "rail collapsed"}
+              data-resizing={resizing ? "true" : undefined}
+              style={
+                panel
+                  ? ({ "--rail-w": `${railWidth}px` } as React.CSSProperties)
+                  : undefined
+              }
+            >
               {panel ? (
-                sidebar
+                <>
+                  {sidebar}
+                  <div
+                    className="rail-resizer"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize sidebar"
+                    onPointerDown={startResizeRail}
+                  />
+                </>
               ) : (
                 <>
                   <Button
@@ -1176,6 +1686,7 @@ function App() {
                       size="icon"
                       variant="ghost"
                       aria-label="Settings"
+                      title="Settings"
                       onClick={() => go("Settings")}
                     >
                       <Settings />
@@ -1192,26 +1703,63 @@ function App() {
                 </>
               )}
             </div>
-            <div className="chat">
+            <div
+              className="chat"
+              data-empty={thread.length === 0 ? "true" : undefined}
+            >
               <div className="row chat-header">
                 <Button
                   className="chat-toggle"
                   variant="ghost"
-                  size="icon"
+                  size="icon-sm"
                   aria-label="Chat history"
-                  onClick={() => show("Chat history")}
+                  aria-expanded={panel}
+                  onClick={() => setPanel((v) => !v)}
                 >
                   <PanelLeft />
                 </Button>
                 <strong>{titleOf(chats.get(activeId)!)}</strong>
+                <div className="chat-header-right">
+                  {(data.paused ||
+                    data.jobs.some(
+                      (j) => j.state === "Queued" || j.state === "Generating",
+                    )) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => call("pause")}
+                    >
+                      {data.paused ? <Play /> : <Pause />}
+                      {data.paused ? "Resume" : "Pause next"}
+                    </Button>
+                  )}
+                  {navTabs}
+                  <Button
+                    className="status-toggle"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={
+                      statusOpen ? "Hide status panel" : "Show status panel"
+                    }
+                    aria-pressed={statusOpen}
+                    title={statusOpen ? "Hide status panel" : "Show status panel"}
+                    onClick={() => {
+                      const next = !statusOpen;
+                      setStatusOpen(next);
+                      localStorage.setItem("statusPanel", next ? "1" : "0");
+                    }}
+                  >
+                    <PanelRight />
+                  </Button>
+                </div>
               </div>
               <div className="messages" ref={scroll}>
                 <div className="thread">
                   {thread.length === 0 ? (
                     <div className="welcome">
-                      <Sparkles />
-                      <h1>What would you like to create?</h1>
-                      <p>Describe a scene or start with an idea.</p>
+                      <WelcomeLogo />
+                      <h1>{greeting[0]}</h1>
+                      <p>{greeting[1]}</p>
                       <div className="inspire">
                         {[
                           "Mars launch",
@@ -1236,25 +1784,136 @@ function App() {
                           <div className="reply">
                             <Sparkles />
                             <strong>
-                              {j.model.endsWith("lite")
-                                ? "Grok Imagine 1.5 Lite"
-                                : "Grok Imagine 1.5"}
+                              {isFlow(j.model)
+                                ? "Google Flow"
+                                : j.sourceId
+                                  ? "Grok Imagine · Edit"
+                                  : j.model.endsWith("lite")
+                                    ? "Grok Imagine 1.5 Lite"
+                                    : "Grok Imagine 1.5"}
                             </strong>
-                            <Badge variant="secondary">{j.state}</Badge>
+                            <Badge variant="secondary">
+                              {j.state === "Flow"
+                                ? j.flowStatus || "Open in Flow"
+                                : j.state === "Queued"
+                                  ? data.paused
+                                    ? "Paused"
+                                    : "Waiting"
+                                  : j.state}
+                            </Badge>
                           </div>
+                          {!j.local && j.state === "Flow" && (
+                            <FlowEmbed
+                              job={j}
+                              hidden={!!modal}
+                              onCancel={() =>
+                                void call("cancel", { id: j.id })
+                              }
+                            />
+                          )}
+                          {!j.local &&
+                            ["Generating", "Queued"].includes(j.state) && (
+                              <div
+                                className="render-preview"
+                                role="status"
+                                style={{
+                                  width:
+                                    "min(100%, 370px, calc(38dvh * " +
+                                    j.aspect_ratio.replace(":", " / ") +
+                                    "))",
+                                  aspectRatio: j.aspect_ratio.replace(
+                                    ":",
+                                    " / ",
+                                  ),
+                                }}
+                              >
+                                <Skeleton className="render-glow motion-reduce:animate-none" />
+                                <span>
+                                  <Sparkles />
+                                  {j.state === "Queued"
+                                    ? data.paused
+                                      ? "Generation paused"
+                                      : "Waiting to start"
+                                    : j.sourceId
+                                      ? "Editing video…"
+                                      : "Generating video…"}
+                                </span>
+                              </div>
+                            )}
                           {j.local && <Clip job={j} />}
                           <small>
                             {j.aspect_ratio} · {j.duration}s · {j.resolution}
                           </small>
                           {j.error && <p className="error">{j.error}</p>}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => go(j.local ? "Library" : "Queue")}
-                          >
-                            {j.local ? "Open library" : "View queue"}
-                            <ArrowRight />
-                          </Button>
+                          <div className="actions wrap">
+                            {j.local && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => go("Library")}
+                                >
+                                  Open library <ArrowRight />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openEditor(j)}
+                                >
+                                  <WandSparkles />
+                                  Edit
+                                </Button>
+                              </>
+                            )}
+                            {j.state === "Queued" && !j.uploadStarted && (
+                              <Button
+                                variant="outline"
+                                onClick={() => call("cancel", { id: j.id })}
+                              >
+                                Cancel
+                              </Button>
+                            )}
+                            {!j.local &&
+                              j.state === "Failed" &&
+                              (j.resuming ? (
+                                <Button
+                                  variant="outline"
+                                  onClick={() => call("retry", { id: j.id })}
+                                >
+                                  Resume
+                                </Button>
+                              ) : j.sourceId ? (
+                                <Button
+                                  variant="outline"
+                                  onClick={() => {
+                                    setSourceId(j.sourceId!);
+                                    setInstruction(j.prompt);
+                                    go("Editor");
+                                  }}
+                                >
+                                  Review edit
+                                </Button>
+                              ) : (
+                                <Button
+                                  variant="outline"
+                                  onClick={() => update({ prompt: j.prompt })}
+                                >
+                                  Reuse prompt
+                                </Button>
+                              ))}
+                            {!j.local &&
+                              ["Cancelled", "Failed"].includes(j.state) && (
+                                <Button
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setSelected(j);
+                                    show("Delete local job?");
+                                  }}
+                                >
+                                  Remove
+                                </Button>
+                              )}
+                          </div>
                         </div>
                       ))}
                     </>
@@ -1262,18 +1921,48 @@ function App() {
                 </div>
               </div>
               <div className="dock">
+                {!modal && notice}
                 <div className="composer">
                   {frame && (
-                    <div className="row">
-                      <button onClick={() => show("First frame")}>
-                        <img width="48" src={frame.url} alt="First frame" />
-                      </button>
-                      <Button
-                        variant="ghost"
-                        onClick={() => setFrame(undefined)}
-                      >
-                        Remove image
-                      </Button>
+                    <div className="frame-preview">
+                      <div className="frame-chip">
+                        <Button
+                          variant="ghost"
+                          className="frame-thumb"
+                          aria-label={
+                            frame.kind === "video"
+                              ? "Attached video preview"
+                              : "Preview first frame"
+                          }
+                          onClick={() =>
+                            frame.kind === "image" && show("First frame")
+                          }
+                        >
+                          {frame.kind === "video" ? (
+                            <video
+                              width="56"
+                              src={frame.url}
+                              muted
+                              playsInline
+                            />
+                          ) : (
+                            <img width="56" src={frame.url} alt="First frame" />
+                          )}
+                        </Button>
+                        <button
+                          type="button"
+                          className="frame-remove"
+                          aria-label={
+                            frame.kind === "video"
+                              ? "Remove video"
+                              : "Remove image"
+                          }
+                          title="Remove attachment"
+                          onClick={() => setFrame(undefined)}
+                        >
+                          <X />
+                        </button>
+                      </div>
                     </div>
                   )}
                   <Textarea
@@ -1298,10 +1987,11 @@ function App() {
                   <div className="toolrow">
                     {" "}
                     <input
-                      hidden
+                      ref={fileInputRef}
+                      className="sr-only"
                       id="frame"
                       type="file"
-                      accept="image/png,image/jpeg"
+                      accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
                       onChange={(e) => {
                         void chooseFrame(e.target.files?.[0]);
                         e.target.value = "";
@@ -1310,11 +2000,11 @@ function App() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      title="Add first frame"
+                      title="Attach reference image or video"
                       aria-label="Add first frame"
-                      onClick={() => document.getElementById("frame")?.click()}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      <ImagePlus />
+                      <Paperclip />
                     </Button>
                     <Button
                       variant="ghost"
@@ -1349,168 +2039,290 @@ function App() {
                     >
                       <Shuffle />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Add another prompt"
-                      aria-label="Add another prompt"
-                      onClick={() => {
-                        update({ prompt: form.prompt.trimEnd() + "\n\n" });
-                        document.getElementById("prompt")?.focus();
-                      }}
-                    >
-                      <Plus />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant={form.auto ? "secondary" : "ghost"}
-                      onClick={() => show("Publishing")}
-                    >
-                      <Youtube />
-                      {form.auto ? "Auto-upload on" : "Publish"}
-                    </Button>
-                    <Button
-                      aria-label="Generate video"
-                      className="generate"
-                      disabled={busy || !count || count > 20}
-                      onClick={() =>
-                        show(grok ? "Confirm generation" : "Accounts")
-                      }
-                    >
-                      <ArrowUp />
-                    </Button>
-                  </div>
-                  <div className="specs">
-                    {" "}
-                    <Select
-                      label="Model"
-                      icon={<AudioLines />}
-                      value={form.model}
-                      options={[
-                        [model, "Grok Imagine Video 1.5"],
-                        [model + "-lite", "Grok Imagine Video 1.5 Lite"],
-                      ]}
-                      onChange={(model) => update({ model })}
-                    />
-                    {frame ? (
-                      <Field>
-                        <FieldLabel htmlFor="ratio">From image</FieldLabel>
-                        <Input id="ratio" value={ratio} readOnly />
-                      </Field>
-                    ) : (
-                      <Select
-                        label="Aspect ratio"
-                        icon={<Ratio />}
-                        value={form.aspect_ratio}
-                        options={[
-                          ["9:16", "9:16 · Shorts"],
-                          ["1:1", "1:1 · Square"],
-                          ["16:9", "16:9 · Wide"],
-                        ]}
-                        onChange={(aspect_ratio) => update({ aspect_ratio })}
-                      />
-                    )}
-                    <Select
-                      label="Duration"
-                      icon={<Clock3 />}
-                      value={form.duration}
-                      options={Array.from({ length: 15 }, (_, i) => [
-                        String(i + 1),
-                        i + 1 + " sec",
-                      ])}
-                      onChange={(v) => update({ duration: +v })}
-                    />
-                    <Select
-                      label="Resolution"
-                      icon={<ScanLine />}
-                      value={form.resolution}
-                      options={["480p", "720p", "1080p"].map((v) => [v, v])}
-                      onChange={(resolution) => update({ resolution })}
-                    />
+                    <div className="model-actions">
+                      {available ? (
+                        <ModelPicker
+                          grokConnected={!!grok}
+                          accounts={() => go("Providers")}
+                          value={form}
+                          frame={!!frame}
+                          update={(settings) => update(settings)}
+                        />
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => go("Providers")}
+                        >
+                          <Plus />
+                          Add provider
+                        </Button>
+                      )}
+                      <Button
+                        aria-label="Generate video"
+                        className="generate"
+                        disabled={!available || busy || !count || count > 20}
+                        onClick={() => {
+                          if (flowSelected) {
+                            void call(
+                              "flowEnqueue",
+                              {
+                                prompt: form.prompt,
+                                chatId: activeId,
+                                duration: form.duration,
+                                aspect_ratio: ratio,
+                                resolution: form.resolution,
+                              },
+                              () => {
+                                update({ prompt: "" });
+                                setFrame(undefined);
+                              },
+                            );
+                            return;
+                          }
+                          show(available ? "Confirm generation" : "Providers");
+                        }}
+                      >
+                        <ArrowUp />
+                      </Button>
+                    </div>
                   </div>
                 </div>
-                <small className="estimate">
-                  {count > 20
-                    ? "Maximum 20 prompts"
-                    : count
-                      ? count +
-                        " video" +
-                        (count > 1 ? "s" : "") +
-                        " · ≈ $" +
-                        price
-                      : "Enter to send · Shift + Enter for a new line"}
-                  {form.auto && " · " + (channel?.name || "Connect YouTube")}
-                  {Number(ratio.split(":")[0]) > Number(ratio.split(":")[1]) &&
-                    " · Widescreen"}
-                </small>
+                {available && (
+                  <small className="estimate">
+                    {flowSelected
+                      ? "Google Flow · opens inline · copies prompt automatically"
+                      : `${ratio} · ${form.duration}s · ${form.resolution} · ${
+                          count > 20
+                            ? "Maximum 20 prompts"
+                            : count
+                              ? count +
+                                " video" +
+                                (count > 1 ? "s" : "") +
+                                " · ≈ $" +
+                                price
+                              : "Enter to send · Shift + Enter for a new line"
+                        }${
+                          Number(ratio.split(":")[0]) >
+                          Number(ratio.split(":")[1])
+                            ? " · Widescreen"
+                            : ""
+                        }`}
+                  </small>
+                )}
               </div>
             </div>
+            {statusOpen && (
+              <StatusPanel
+                model={form.model}
+                duration={form.duration}
+                resolution={form.resolution}
+                aspectRatio={ratio}
+                frame={!!frame}
+                autoUpload={form.auto}
+                grokConnected={!!grok}
+                grokLabel={grok ? profileLabel(grok, "grok") : undefined}
+                flowSignedIn={flowSignedIn}
+                channelName={channel?.name}
+                jobs={thread}
+                onOpenProviders={() => go("Providers")}
+                onOpenAccounts={() => go("Accounts")}
+                onOpenLibrary={() => go("Library")}
+                fetchStats={fetchStats}
+              />
+            )}
           </>
-        ) : (
-          <>
-            <div className="row">
-              <h1>{tab}</h1>
-              {library ? (
-                <Button onClick={() => go("Studio")}>
-                  <Plus />
-                  Create video
-                </Button>
-              ) : (
-                <Button variant="outline" onClick={() => call("pause")}>
-                  {data.paused ? <Play /> : <Pause />}
-                  {data.paused ? "Resume" : "Pause"} queue
-                </Button>
-              )}
-            </div>
+        ) : tab === "Editor" ? (
+          <section className="video-editor">
+            <h1>Editor</h1>
             <p>
-              {library
-                ? "Your locally saved videos."
-                : data.paused
-                  ? "Paused. Check your API key and channel before resuming."
-                  : "One video at a time. Finished videos move to Library."}
+              Make a new version of a Library video. Your original stays
+              unchanged.
             </p>
-            <Input
-              className="my-6"
-              placeholder="Search by title, prompt or status"
-              aria-label="Search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {!results.length && (
+            {!clips.length ? (
               <Empty>
-                <ListVideo />
-                <EmptyTitle>
-                  {query
-                    ? "No matches"
-                    : library
-                      ? "No videos yet"
-                      : "Your queue is empty"}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {query
-                    ? "Try another search."
-                    : "Start with a prompt in Studio."}
-                </EmptyDescription>
-                <Button variant="outline" onClick={() => go("Studio")}>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <WandSparkles />
+                  </EmptyMedia>
+                  <EmptyTitle>No videos to edit yet</EmptyTitle>
+                  <EmptyDescription>
+                    Generate a video up to 8 seconds long in Studio.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <Button onClick={() => go("Studio")}>
                   Open Studio
                   <ArrowRight />
                 </Button>
               </Empty>
+            ) : (
+              <article className="edit-layout">
+                <div className="edit-screen">
+                  {source ? (
+                    <Clip key={source.id} job={source} />
+                  ) : (
+                    "Choose a video"
+                  )}
+                </div>
+                <div className="details">
+                  <Select
+                    label="Source video"
+                    value={source?.id || ""}
+                    options={[
+                      ["", "Choose a video"],
+                      ...clips.map((j) => [
+                        j.id,
+                        (j.duration ? j.duration + "s · " : "") +
+                          j.title +
+                          " · " +
+                          new Date(j.created).toLocaleString(),
+                      ]),
+                    ]}
+                    onChange={setSourceId}
+                  />
+                  {source?.duration && (
+                    <small>
+                      {source.aspect_ratio} · {source.duration}s ·{" "}
+                      {source.resolution}
+                    </small>
+                  )}
+                  {grok && (
+                    <Select
+                      label="Editing model"
+                      value={editModel}
+                      options={[["grok-imagine-video", "Grok Imagine Video"]]}
+                      onChange={setEditModel}
+                    />
+                  )}
+                  <p>
+                    {source && !source.duration
+                      ? "Duration unavailable. Choose a different clip."
+                      : source && source.duration > 8.7
+                        ? "This video is too long. Choose a clip up to 8.7 seconds."
+                        : "Keeps the original length and framing, up to 720p."}
+                  </p>
+                  <Field>
+                    <FieldLabel htmlFor="change">
+                      What should change?
+                    </FieldLabel>
+                    <Textarea
+                      id="change"
+                      rows={4}
+                      value={instruction}
+                      onChange={(e) => setInstruction(e.target.value)}
+                      placeholder="Turn the sky into a sunset. Keep the camera movement and subject unchanged."
+                    />
+                  </Field>
+                  {grok ? (
+                    <>
+                      <small>
+                        Sends this clip to Grok using {grok.name}. API charges
+                        apply. The new version will appear in Studio and
+                        Library.
+                      </small>
+                      <Button
+                        disabled={
+                          busy ||
+                          !source?.duration ||
+                          source.duration > 8.7 ||
+                          !instruction.trim()
+                        }
+                        onClick={() =>
+                          call(
+                            "enqueue",
+                            {
+                              sourceId: source?.id,
+                              model: editModel,
+                              prompt: instruction,
+                              grokId: grok.id,
+                              chatId: activeId,
+                            },
+                            () => {
+                              setInstruction("");
+                              go("Studio");
+                            },
+                          )
+                        }
+                      >
+                        <WandSparkles />
+                        Generate edit
+                      </Button>
+                    </>
+                  ) : (
+                    <Button onClick={() => go("Providers")}>
+                      Connect Grok
+                    </Button>
+                  )}
+                </div>
+              </article>
             )}
-            <div className={library ? "reels" : ""}>
+          </section>
+        ) : (
+          <>
+            <div className="row">
+              <h1>Library</h1>
+              <Button onClick={() => go("Studio")}>
+                <Plus />
+                Create video
+              </Button>
+            </div>
+            <p>Your locally saved videos.</p>
+            <InputGroup className="my-6">
+              <InputGroupInput
+                placeholder="Search title, prompt or status"
+                aria-label="Search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+            </InputGroup>
+            {!results.length && (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    {query ? <Search /> : <Library />}
+                  </EmptyMedia>
+                  <EmptyTitle>
+                    {query ? "No matches" : "No videos yet"}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {query
+                      ? "Try another search."
+                      : "Start with a prompt in Studio."}
+                  </EmptyDescription>
+                </EmptyHeader>
+                {query ? (
+                  <Button variant="outline" onClick={() => setQuery("")}>
+                    Clear search
+                  </Button>
+                ) : (
+                  <Button variant="outline" onClick={() => go("Studio")}>
+                    Open Studio
+                    <ArrowRight />
+                  </Button>
+                )}
+              </Empty>
+            )}
+            <div className="reels">
               {results.slice(0, limit).map((j) => (
                 <article key={j.id}>
-                  {library && <Clip job={j} />}
+                  <Clip job={j} />
                   <div className="details">
                     <div className="row">
                       <h2>
                         {j.prompt.startsWith(j.title)
-                          ? library
-                            ? "Generated video"
-                            : "Video"
+                          ? "Generated video"
                           : j.title}
                       </h2>
-                      <Badge variant="secondary">{j.state}</Badge>
+                      <Badge variant="secondary">
+                        {j.state === "Queued"
+                          ? data.paused
+                            ? "Paused"
+                            : "Waiting"
+                          : j.state}
+                      </Badge>
                     </div>
                     <p>{j.prompt}</p>
                     {j.description && j.description !== "#Shorts" && (
@@ -1528,17 +2340,13 @@ function App() {
                     <div className="actions wrap">
                       {j.local && (
                         <>
-                          {!library && (
-                            <Button
-                              onClick={() => {
-                                setSelected(j);
-                                show("Video preview");
-                              }}
-                            >
-                              <Play />
-                              Play
-                            </Button>
-                          )}
+                          <Button
+                            variant="outline"
+                            onClick={() => openEditor(j)}
+                          >
+                            <WandSparkles />
+                            Edit
+                          </Button>
                           <Button
                             variant="outline"
                             onClick={() => call("show", { id: j.id })}
@@ -1604,8 +2412,9 @@ function App() {
                           update({
                             prompt: j.prompt,
                             duration: j.duration,
-                            model: j.model,
-                            aspect_ratio: j.image ? "9:16" : j.aspect_ratio,
+                            model: j.sourceId ? model : j.model,
+                            aspect_ratio:
+                              j.image || j.sourceId ? "9:16" : j.aspect_ratio,
                             resolution: j.resolution,
                             auto: false,
                             title: "",
@@ -1641,7 +2450,7 @@ function App() {
             )}
           </>
         )}
-        {!modal && notice}
+        {!modal && tab !== "Studio" && !isSettings(tab) && notice}
       </main>
       <Dialog
         open={!!modal}
@@ -1654,7 +2463,7 @@ function App() {
           className={
             modal === "Chat history"
               ? "history-drawer"
-              : modal === "Accounts"
+              : modal === "Get started"
                 ? "accounts"
                 : modal === "AutoPush account"
                   ? "auth"
@@ -1669,30 +2478,26 @@ function App() {
             }
           >
             <DialogTitle>
-              {modal === "Accounts" && adding
-                ? "Add Grok"
-                : modal === "AutoPush account"
-                  ? data.cloud
-                    ? "Your account"
-                    : {
-                        signin: "Sign in",
-                        signup: "Create AutoPush account",
-                        forgot: "Forgot password",
-                        reset: "Reset password",
-                      }[authPage]
-                  : modal}
+              {modal === "AutoPush account"
+                ? data.cloud
+                  ? "Your account"
+                  : {
+                      signin: "Sign in",
+                      signup: "Create AutoPush account",
+                      forgot: "Forgot password",
+                      reset: "Reset password",
+                    }[authPage]
+                : modal}
             </DialogTitle>
             <DialogDescription
               className={
-                modal === "Accounts" ||
-                modal === "Chat history" ||
-                modal === "AutoPush account"
+                modal === "Chat history" || modal === "AutoPush account"
                   ? "sr-only"
                   : undefined
               }
             >
-              {modal === "Accounts"
-                ? "Choose how long to keep new accounts signed in. Select a connected account to use it."
+              {modal === "Get started"
+                ? "Connect a video provider to start creating, or add an account for cloud backup and publishing."
                 : modal === "Chat history"
                   ? "Open, rename, or archive previous conversations."
                   : modal === "AutoPush account"
@@ -1705,17 +2510,36 @@ function App() {
             </DialogDescription>
           </DialogHeader>
           {modal === "Chat history" && sidebar}
-          {modal === "Accounts" && accountPanel}
+          {modal === "Get started" && (
+            <div className="add-accounts">
+              <Button onClick={() => go("Providers")}>
+                <Plus />
+                Add provider
+              </Button>
+              <Button variant="outline" onClick={() => go("Accounts")}>
+                <UsersRound />
+                Add account
+              </Button>
+            </div>
+          )}
           {modal === "AutoPush account" && (
             <FieldGroup className="auth-form">
               {data.cloud ? (
                 <>
-                  <p>
-                    Signed in as {data.cloud.name} ({data.cloud.email}). Videos,
-                    chats and saved prompts sync to UploadThing. Grok keys and
-                    YouTube sign-in stay on this computer.
+                  <div className="account-summary">
+                    <span className="avatar" aria-hidden="true">
+                      {(data.cloud.name || "A").slice(0, 1).toUpperCase()}
+                    </span>
+                    <div className="account-summary-meta">
+                      <strong>{data.cloud.name}</strong>
+                      <small>{data.cloud.email}</small>
+                    </div>
+                  </div>
+                  <p className="account-note">
+                    {data.syncing
+                      ? "Saving to cloud…"
+                      : "Cloud sync on · API keys stay local"}
                   </p>
-                  {data.syncing && <p>Saving to cloud…</p>}
                   <Button
                     variant="outline"
                     disabled={busy || data.syncing}
@@ -1800,6 +2624,7 @@ function App() {
                   )}
                   {authPage !== "forgot" && (
                     <SecretField
+                      key={authPage}
                       id="autopush-password"
                       label={authPage === "reset" ? "New password" : "Password"}
                       autoComplete={
@@ -1934,12 +2759,12 @@ function App() {
             </FieldGroup>
           )}
           {modal === "Saved prompts" && savedList}
-          {modal === "Publishing" && (
+          {review && (
             <>
               {" "}
               <div className="publish">
                 <div className="row">
-                  <label htmlFor="auto">
+                  <FieldLabel htmlFor="auto">
                     <Youtube />
                     <span>
                       Auto-upload to YouTube
@@ -1949,7 +2774,7 @@ function App() {
                           : "Keep videos in your library for review"}
                       </small>
                     </span>
-                  </label>
+                  </FieldLabel>
                   <Switch
                     id="auto"
                     checked={form.auto}
@@ -1958,13 +2783,12 @@ function App() {
                 </div>
                 {form.auto && publishing}
               </div>
-              <Button onClick={() => show()}>Done</Button>
             </>
           )}
           {modal === "First frame" && (
             <img className="example" src={frame?.url} alt="First frame" />
           )}
-          {modal === "Video preview" && output}
+
           {modal === "Upload video" && (
             <>
               {publishing}
@@ -1972,7 +2796,7 @@ function App() {
                 disabled={busy || !channel || !form.kids}
                 onClick={() =>
                   call("publish", { ...payload, id: selected?.id }, () =>
-                    go("Queue"),
+                    go("Library"),
                   )
                 }
               >
@@ -2033,7 +2857,7 @@ function App() {
                 disabled={busy || (form.auto && (!channel || !form.kids))}
                 onClick={enqueue}
               >
-                Confirm & queue
+                Confirm generation
               </Button>
             </>
           )}

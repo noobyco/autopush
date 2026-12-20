@@ -18,6 +18,7 @@ export function profiles(saved, environment) {
     grokId: active(grok, saved.grokId),
     youtubeId: active(youtube, saved.youtubeId),
     cloud: saved.cloud,
+    environmentId: saved.environmentId,
   };
 }
 function active(list, id) {
@@ -65,7 +66,8 @@ export function add(accounts, provider, profile) {
   };
 }
 export function change(accounts, { provider, id }, remove, jobs) {
-  if (!["grok", "youtube"].includes(provider)) throw Error("Unknown provider.");
+  if (!["grok", "youtube"].includes(provider))
+    throw Error("Unknown provider.");
   const list = accounts[provider];
   const profile = list.find((p) => p.id === id);
   if (!profile) throw Error("Account unavailable.");
@@ -130,6 +132,7 @@ export function prune(accounts, now = Date.now()) {
   )
     return accounts;
   return {
+    ...accounts,
     grok,
     youtube,
     grokId: active(grok, accounts.grokId),

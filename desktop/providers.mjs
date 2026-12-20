@@ -37,7 +37,7 @@ function post(data, key) {
     body: JSON.stringify(data),
   };
 }
-export async function generate(job, key, save, path) {
+export async function generate(job, key, save, path, sourcePath) {
   if (!key) throw Error("Connect your Grok account in Accounts.");
   if (!job.request) {
     const { prompt, model, duration, aspect_ratio, resolution } = job;
@@ -54,8 +54,21 @@ export async function generate(job, key, save, path) {
       : { aspect_ratio };
     const result = await (
       await request(
-        grok + "/generations",
-        post({ prompt, model, duration, ...input, resolution }, key),
+        grok + (job.sourceId ? "/edits" : "/generations"),
+        job.sourceId
+          ? post(
+              {
+                prompt,
+                model,
+                video: {
+                  url:
+                    "data:video/mp4;base64," +
+                    (await readFile(sourcePath, "base64")),
+                },
+              },
+              key,
+            )
+          : post({ prompt, model, duration, ...input, resolution }, key),
       )
     ).json();
     if (!result.request_id) throw Error("Missing Grok request ID.");

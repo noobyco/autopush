@@ -117,6 +117,7 @@ async function finishRestore(
 ) {
   await saveWrap(store, cloud.email, Buffer.from(cloud.dek, "base64"));
   const restored = profiles({
+    environmentId: accounts.environmentId,
     grok: accounts.grok,
     youtube: accounts.youtube,
     grokId: accounts.grokId,
