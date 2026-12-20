@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AutoPush — Download</title>
+    <meta
+      name="description"
+      content="Download AutoPush (.AppImage, .dmg, .exe) for Linux, macOS, and Windows."
+    />
+    <meta property="og:title" content="AutoPush — Download" />
+    <meta property="og:image" content="./logo.png" />
+    <meta name="theme-color" content="#101014" />
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a href="./" class="brand">
+          <img src="./logo.png" alt="AutoPush" width="30" height="30" />
+          <span>AutoPush</span>
+        </a>
+        <a
+          href="https://github.com/noobyco/autopush/releases"
+          target="_blank"
+          rel="noreferrer"
+          class="nav-link"
+        >
+          All releases
+        </a>
+      </div>
+    </header>
+
+    <main class="main">
+      <div class="glow" aria-hidden="true"></div>
+      <section class="download-shell" aria-label="Download AutoPush">
+        <div class="title-block">
+          <img src="./logo.png" alt="" width="56" height="56" class="hero-logo" />
+          <h1>Download AutoPush</h1>
+          <p class="subtitle">Grok video &amp; YouTube Shorts desktop studio</p>
+        </div>
+
+        <div class="download-card">
+          <div class="selectors">
+            <div class="field">
+              <label for="os-select">Operating system</label>
+              <select id="os-select" aria-label="Operating system">
+                <option value="linux">Linux (x64 · .AppImage)</option>
+                <option value="macos-arm64">macOS (Apple Silicon · .dmg)</option>
+                <option value="macos-x64">macOS (Intel · .dmg)</option>
+                <option value="windows">Windows (x64 · .exe)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="version-select">Version</label>
+              <select id="version-select" aria-label="AutoPush version">
+                <option value="latest" selected>Latest</option>
+              </select>
+            </div>
+          </div>
+
+          <a
+            id="download-btn"
+            class="btn-download"
+            href="https://github.com/noobyco/autopush/releases/latest"
+          >
+            Download AutoPush
+          </a>
+
+          <p id="status-text" class="status-text">Loading latest release…</p>
+
+          <div id="linux-cli" class="cli-box" hidden>
+            <div class="cli-label">Or install via terminal (no sudo):</div>
+            <div class="code-box">
+              <code id="cmd-linux">curl -fsSL https://noobyco.github.io/autopush/install.sh | sh</code>
+              <button id="copy-btn" class="copy-btn" type="button">Copy</button>
+            </div>
+          </div>
+
+          <p id="os-note" class="os-note" hidden></p>
+        </div>
+
+        <div id="meta-links" class="meta-links" hidden>
+          <a id="checksum-link" href="#" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+          <span class="dot" aria-hidden="true">·</span>
+          <a id="notes-link" href="#" target="_blank" rel="noreferrer">Release notes</a>
+        </div>
+      </section>
+    </main>
+
+    <script src="./script.js"></script>
+  </body>
+</html>
