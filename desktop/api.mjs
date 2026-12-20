@@ -1,0 +1,89 @@
+import { localEnv } from "./token.mjs";
+
+export function apiUrl(env = process.env, root = process.cwd()) {
+  const file = localEnv(root);
+  const raw = (env.AUTOPUSH_API_URL || file.AUTOPUSH_API_URL || "").trim();
+  return raw ? raw.replace(/\/+$/, "") : "";
+}
+
+export function createApiClient(baseUrl, getToken = () => "") {
+  const clean = String(baseUrl || "").trim().replace(/\/+$/, "");
+  if (!clean) return { ready: false, baseUrl: "" };
+
+  async function request(path, options = {}) {
+    const token = getToken?.() || "";
+    const headers = {
+      ...(options.body ? { "content-type": "application/json" } : {}),
+      ...(options.auth !== false && token
+        ? { authorization: `Bearer ${token}` }
+        : {}),
+      ...options.headers,
+    };
+    const res = await fetch(`${clean}${path}`, {
+      ...options,
+      headers,
+      signal: options.signal || AbortSignal.timeout(60000),
+    });
+    const text = await res.text();
+    let json = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = { error: text };
+    }
+    if (!res.ok) {
+      throw new Error(
+        json.error || json.message || `AutoPush API request failed (${res.status}).`,
+      );
+    }
+    return json;
+  }
+
+  return {
+    ready: true,
+    baseUrl: clean,
+    async register({ email, name, password }) {
+      return request("/auth/register", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email, name, password }),
+      });
+    },
+    async login({ email, password }) {
+      return request("/auth/login", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email, password }),
+      });
+    },
+    async recover(email) {
+      return request("/auth/recover", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email }),
+      });
+    },
+    async reset({ email, code, password }) {
+      return request("/auth/reset", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email, code, password }),
+      });
+    },
+    async googleConfig() {
+      return request("/oauth/google/config", { method: "GET", auth: false });
+    },
+    async googleExchange({ code, redirectUri, codeVerifier }) {
+      return request("/oauth/google/exchange", {
+        method: "POST",
+        body: JSON.stringify({ code, redirectUri, codeVerifier }),
+      });
+    },
+    async googleRefresh({ refreshToken }) {
+      return request("/oauth/google/refresh", {
+        method: "POST",
+        body: JSON.stringify({ refreshToken }),
+      });
+    },
+  };
+}
