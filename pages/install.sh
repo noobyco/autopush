@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-REPO="noobyco/autopush"
+REPO="noobyco/autopush-releases"
+VERSION="${AUTOPUSH_VERSION:-latest}"
 INSTALL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/autopush"
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -26,10 +27,16 @@ esac
 command -v curl >/dev/null 2>&1 || { echo "curl is required." >&2; exit 1; }
 command -v tar >/dev/null 2>&1 || { echo "tar is required." >&2; exit 1; }
 
-RELEASE_URL="https://github.com/$REPO/releases/latest/download/AutoPush-linux-$ASSET_ARCH.tar.gz"
-APPIMAGE_URL="https://github.com/$REPO/releases/latest/download/AutoPush-linux-$ASSET_ARCH.AppImage"
+if [ "$VERSION" = "latest" ]; then
+  BASE_URL="https://github.com/$REPO/releases/latest/download"
+else
+  BASE_URL="https://github.com/$REPO/releases/download/$VERSION"
+fi
 
-echo "Installing AutoPush ($ASSET_ARCH) without sudo..."
+RELEASE_URL="$BASE_URL/AutoPush-linux-$ASSET_ARCH.tar.gz"
+APPIMAGE_URL="$BASE_URL/AutoPush-linux-$ASSET_ARCH.AppImage"
+
+echo "Installing AutoPush ($VERSION, $ASSET_ARCH) without sudo..."
 mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 
 if curl -fsIL "$RELEASE_URL" >/dev/null 2>&1; then
@@ -38,9 +45,6 @@ if curl -fsIL "$RELEASE_URL" >/dev/null 2>&1; then
   mkdir -p "$INSTALL_DIR"
   tar -xzf "$TMP_DIR/autopush.tar.gz" -C "$INSTALL_DIR" --strip-components=1
   BIN_TARGET="$INSTALL_DIR/AutoPush"
-  if [ -f "$INSTALL_DIR/resources/app/desktop/brand/logo.png" ]; then
-    cp "$INSTALL_DIR/resources/app/desktop/brand/logo.png" "$ICON_DIR/autopush.png"
-  fi
 elif curl -fsIL "$APPIMAGE_URL" >/dev/null 2>&1; then
   rm -rf "$INSTALL_DIR"
   mkdir -p "$INSTALL_DIR"
@@ -48,12 +52,11 @@ elif curl -fsIL "$APPIMAGE_URL" >/dev/null 2>&1; then
   chmod +x "$INSTALL_DIR/AutoPush.AppImage"
   BIN_TARGET="$INSTALL_DIR/AutoPush.AppImage"
 else
-  echo "No prebuilt Linux release found yet at https://github.com/$REPO/releases/latest." >&2
-  echo "Build from source instead: git clone https://github.com/$REPO.git && cd autopush && npm ci && npm run package" >&2
+  echo "No Linux release found for version '$VERSION' ($ASSET_ARCH) at https://github.com/$REPO/releases." >&2
   exit 1
 fi
 
-curl -fsSL "https://noobyco.github.io/autopush/logo.png" -o "$ICON_DIR/autopush.png" || true
+curl -fsSL "https://noobyco.github.io/autopush-releases/logo.png" -o "$ICON_DIR/autopush.png" || true
 ln -sf "$BIN_TARGET" "$BIN_DIR/autopush"
 
 cat > "$APP_DIR/autopush.desktop" <<EOF
@@ -68,7 +71,7 @@ Categories=AudioVideo;Video;
 StartupWMClass=AutoPush
 EOF
 
-echo "Installed AutoPush!"
+echo "Installed AutoPush ($VERSION)!"
 echo "  Binary:   $BIN_DIR/autopush"
 echo "  Launcher: $APP_DIR/autopush.desktop"
 echo "Run 'autopush' or open AutoPush from your app launcher."

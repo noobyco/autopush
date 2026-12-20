@@ -36,12 +36,12 @@
           <a href="#install">Install</a>
           <a href="#security">Security</a>
           <a
-            href="https://github.com/noobyco/autopush"
+            href="https://github.com/noobyco/autopush-releases/releases"
             target="_blank"
             rel="noreferrer"
             class="nav-github"
           >
-            GitHub
+            Releases
           </a>
         </nav>
       </div>
@@ -65,12 +65,12 @@
           <div class="hero-actions">
             <a href="#install" class="btn btn-primary">Download AutoPush</a>
             <a
-              href="https://github.com/noobyco/autopush"
+              href="https://github.com/noobyco/autopush-releases/releases"
               target="_blank"
               rel="noreferrer"
               class="btn btn-secondary"
             >
-              View source
+              All releases
             </a>
           </div>
 
@@ -163,43 +163,53 @@
             <span class="eyebrow">Installation</span>
             <h2>Install AutoPush on your OS.</h2>
             <p class="section-sub">
-              Pick your platform below. AutoPush detects your OS automatically, or switch tabs to
-              see other installers.
+              Pick your version and platform below. Latest is selected by default.
             </p>
           </div>
 
-          <div class="tabs" role="tablist" aria-label="Operating system">
-            <button
-              class="tab"
-              role="tab"
-              id="tab-linux"
-              aria-selected="true"
-              aria-controls="panel-linux"
-              data-os="linux"
-            >
-              Linux <span class="badge-rec">Seamless</span>
-            </button>
-            <button
-              class="tab"
-              role="tab"
-              id="tab-macos"
-              aria-selected="false"
-              aria-controls="panel-macos"
-              data-os="macos"
-            >
-              macOS
-            </button>
-            <button
-              class="tab"
-              role="tab"
-              id="tab-windows"
-              aria-selected="false"
-              aria-controls="panel-windows"
-              data-os="windows"
-            >
-              Windows
-            </button>
+          <div class="install-controls">
+            <div class="tabs" role="tablist" aria-label="Operating system">
+              <button
+                class="tab"
+                role="tab"
+                id="tab-linux"
+                aria-selected="true"
+                aria-controls="panel-linux"
+                data-os="linux"
+              >
+                Linux <span class="badge-rec">Seamless</span>
+              </button>
+              <button
+                class="tab"
+                role="tab"
+                id="tab-macos"
+                aria-selected="false"
+                aria-controls="panel-macos"
+                data-os="macos"
+              >
+                macOS
+              </button>
+              <button
+                class="tab"
+                role="tab"
+                id="tab-windows"
+                aria-selected="false"
+                aria-controls="panel-windows"
+                data-os="windows"
+              >
+                Windows
+              </button>
+            </div>
+
+            <div class="version-picker">
+              <label for="version-select">Version</label>
+              <select id="version-select" aria-label="AutoPush version">
+                <option value="latest" selected>Latest</option>
+              </select>
+            </div>
           </div>
+
+          <p id="release-meta" class="release-meta">Loading available releases…</p>
 
           <!-- Linux Panel -->
           <div id="panel-linux" class="tab-panel active" role="tabpanel" aria-labelledby="tab-linux">
@@ -216,38 +226,25 @@
                 <span class="tag">Recommended</span>
               </div>
               <div class="code-box">
-                <pre><code id="cmd-linux-one">curl -fsSL https://noobyco.github.io/autopush/install.sh | sh</code></pre>
+                <pre><code id="cmd-linux-one">curl -fsSL https://noobyco.github.io/autopush-releases/install.sh | sh</code></pre>
                 <button class="copy-btn" type="button" data-copy="cmd-linux-one">Copy</button>
               </div>
               <p class="hint">
                 Prefer to inspect first? View
                 <a href="./install.sh" target="_blank" rel="noreferrer">install.sh</a> before
-                running. Update anytime by re-running the same command.
+                running. Re-run anytime to update or switch versions.
               </p>
 
               <div class="divider"></div>
 
-              <div class="sub-install-grid">
+              <div class="download-row">
                 <div>
-                  <h4>Alternative: Portable AppImage</h4>
-                  <p>Download the AppImage from GitHub Releases and make it executable:</p>
-                  <div class="code-box">
-                    <pre><code id="cmd-linux-appimage">chmod +x AutoPush-linux-x64.AppImage
-./AutoPush-linux-x64.AppImage</code></pre>
-                    <button class="copy-btn" type="button" data-copy="cmd-linux-appimage">
-                      Copy
-                    </button>
-                  </div>
+                  <h4>Direct archive download (Linux x64)</h4>
+                  <p class="muted-sm">
+                    Download the tarball directly, extract it, and run <code>./AutoPush</code>.
+                  </p>
                 </div>
-                <div>
-                  <h4>Build from source (Node 24+)</h4>
-                  <p>Run or package directly from the repository:</p>
-                  <div class="code-box">
-                    <pre><code id="cmd-linux-src">git clone https://github.com/noobyco/autopush.git
-cd autopush &amp;&amp; npm ci &amp;&amp; npm run package</code></pre>
-                    <button class="copy-btn" type="button" data-copy="cmd-linux-src">Copy</button>
-                  </div>
-                </div>
+                <div class="download-actions" id="dl-linux"></div>
               </div>
 
               <div class="callout">
@@ -266,18 +263,11 @@ cd autopush &amp;&amp; npm ci &amp;&amp; npm run package</code></pre>
                 <div>
                   <h3>macOS (Apple Silicon &amp; Intel)</h3>
                   <p>
-                    Download the latest release archive, unzip it, and drag
+                    Download the release archive for your Mac, unzip it, and drag
                     <strong>AutoPush.app</strong> into your <code>/Applications</code> folder.
                   </p>
                 </div>
-                <a
-                  href="https://github.com/noobyco/autopush/releases/latest"
-                  target="_blank"
-                  rel="noreferrer"
-                  class="btn btn-primary btn-sm"
-                >
-                  Releases
-                </a>
+                <div class="download-actions" id="dl-macos"></div>
               </div>
               <div class="code-box">
                 <pre><code id="cmd-mac-quarantine">xattr -dr com.apple.quarantine /Applications/AutoPush.app</code></pre>
@@ -287,15 +277,6 @@ cd autopush &amp;&amp; npm ci &amp;&amp; npm run package</code></pre>
                 Unsigned builds trigger macOS Gatekeeper on first launch. Run the command above
                 once after moving AutoPush to Applications (or right-click → <strong>Open</strong>).
               </p>
-
-              <div class="divider"></div>
-
-              <h4>Build from source (Node 24+)</h4>
-              <div class="code-box">
-                <pre><code id="cmd-mac-src">git clone https://github.com/noobyco/autopush.git
-cd autopush &amp;&amp; npm ci &amp;&amp; npm run package</code></pre>
-                <button class="copy-btn" type="button" data-copy="cmd-mac-src">Copy</button>
-              </div>
             </div>
           </div>
 
@@ -306,36 +287,25 @@ cd autopush &amp;&amp; npm ci &amp;&amp; npm run package</code></pre>
                 <div>
                   <h3>Windows 10 / 11 (x64)</h3>
                   <p>
-                    Download the latest Windows zip from GitHub Releases, extract it to a permanent
+                    Download the Windows zip for the selected version, extract it to a permanent
                     folder (keep all supporting files together), and launch
                     <strong>AutoPush.exe</strong>.
                   </p>
                 </div>
-                <a
-                  href="https://github.com/noobyco/autopush/releases/latest"
-                  target="_blank"
-                  rel="noreferrer"
-                  class="btn btn-primary btn-sm"
-                >
-                  Releases
-                </a>
+                <div class="download-actions" id="dl-windows"></div>
               </div>
               <p class="hint">
                 If Windows SmartScreen warns about an unsigned executable, click
                 <strong>More info → Run anyway</strong>.
               </p>
-
-              <div class="divider"></div>
-
-              <h4>Build from source (PowerShell, Node 24+)</h4>
-              <div class="code-box">
-                <pre><code id="cmd-win-src">git clone https://github.com/noobyco/autopush.git
-cd autopush
-npm ci
-npm run package</code></pre>
-                <button class="copy-btn" type="button" data-copy="cmd-win-src">Copy</button>
-              </div>
             </div>
+          </div>
+
+          <div id="checksum-row" class="checksum-row" hidden>
+            <span>Verify download integrity:</span>
+            <a id="checksum-link" href="#" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+            <span class="sep">·</span>
+            <a id="release-page-link" href="#" target="_blank" rel="noreferrer">Release notes</a>
           </div>
 
           <div class="after-install">
@@ -408,17 +378,25 @@ npm run package</code></pre>
           <span>AutoPush</span>
         </div>
         <div class="footer-links">
-          <a href="https://github.com/noobyco/autopush" target="_blank" rel="noreferrer">
+          <a
+            href="https://github.com/noobyco/autopush-releases"
+            target="_blank"
+            rel="noreferrer"
+          >
             GitHub
           </a>
           <a
-            href="https://github.com/noobyco/autopush/releases"
+            href="https://github.com/noobyco/autopush-releases/releases"
             target="_blank"
             rel="noreferrer"
           >
             Releases
           </a>
-          <a href="https://github.com/noobyco/autopush/issues" target="_blank" rel="noreferrer">
+          <a
+            href="https://github.com/noobyco/autopush-releases/issues"
+            target="_blank"
+            rel="noreferrer"
+          >
             Issues
           </a>
           <a href="./install.sh" target="_blank" rel="noreferrer">install.sh</a>
