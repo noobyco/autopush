@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Privacy Policy — AutoPush</title>
+    <meta
+      name="description"
+      content="Privacy Policy for the AutoPush desktop application, including Google and YouTube API data handling."
+    />
+    <meta name="theme-color" content="#ffffff" id="theme-color-meta" />
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem("autopush-theme") || "light";
+          var isDark =
+            mode === "dark" ||
+            (mode === "system" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", isDark);
+          document.documentElement.dataset.themeMode = mode;
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      .policy-shell {
+        width: min(760px, 100%);
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .policy-body {
+        padding: 24px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        color: var(--foreground);
+        line-height: 1.65;
+        font-size: 14.5px;
+      }
+      .policy-body h2 {
+        margin: 0 0 6px;
+        font-size: 16.5px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+      .policy-body p,
+      .policy-body ul {
+        margin: 0;
+        color: var(--muted-foreground);
+      }
+      .policy-body ul {
+        padding-left: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .policy-body strong {
+        color: var(--foreground);
+      }
+      .policy-body code {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        padding: 1px 6px;
+        border-radius: 6px;
+        background: var(--muted);
+        color: var(--foreground);
+      }
+      .policy-body a {
+        color: var(--foreground);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .policy-updated {
+        font-size: 13px;
+        color: var(--muted-foreground);
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="bg-glow" aria-hidden="true"></div>
+
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a href="./" class="brand">
+          <img src="./logo.png" alt="AutoPush" width="28" height="28" class="brand-logo" />
+          <span class="brand-name">AutoPush</span>
+        </a>
+        <div class="header-actions">
+          <a href="./" class="btn btn-outline btn-sm">Back to Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="main" style="justify-content: flex-start;">
+      <section class="policy-shell" aria-label="Privacy Policy">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-header-copy">
+              <h1 class="card-title" style="font-size: 24px;">Privacy Policy</h1>
+              <p class="policy-updated">Effective date: December 20, 2026</p>
+            </div>
+          </div>
+          <div class="separator" role="separator"></div>
+          <div class="policy-body">
+            <section>
+              <h2>1. Overview</h2>
+              <p>
+                AutoPush is a desktop application for generating short-form videos with your own
+                xAI (Grok) API key and uploading them to YouTube channels you authorize. This
+                policy explains what information AutoPush accesses, how it is stored, and how you
+                can delete or revoke it.
+              </p>
+            </section>
+
+            <section>
+              <h2>2. Google &amp; YouTube API Data</h2>
+              <p>
+                When you choose <strong>Accounts → Add YouTube</strong>, AutoPush requests only
+                the following Google OAuth permissions:
+              </p>
+              <ul>
+                <li>
+                  <code>https://www.googleapis.com/auth/youtube.upload</code> — used solely to
+                  upload videos you explicitly queue or publish (including title, description,
+                  audience, visibility, and optional schedule).
+                </li>
+                <li>
+                  <code>https://www.googleapis.com/auth/youtube.readonly</code> — used solely to
+                  retrieve your channel ID and channel name so you can identify and switch between
+                  connected channels inside AutoPush.
+                </li>
+              </ul>
+              <p style="margin-top: 8px;">
+                AutoPush does not read your private videos, comments, watch history, email
+                messages, contacts, or other Google account data.
+              </p>
+            </section>
+
+            <section>
+              <h2>3. Google API Services Limited Use Disclosure</h2>
+              <p>
+                AutoPush’s use and transfer to any other app of information received from Google
+                APIs adheres to the
+                <a
+                  href="https://developers.google.com/terms/api-services-user-data-policy"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Google API Services User Data Policy
+                </a>
+                , including the Limited Use requirements. Google user data is never sold, used for
+                advertising, or used to train machine-learning models.
+              </p>
+            </section>
+
+            <section>
+              <h2>4. How Credentials &amp; Data Are Stored</h2>
+              <ul>
+                <li>
+                  <strong>Local device storage:</strong> Your xAI API key, YouTube OAuth refresh
+                  tokens, and AutoPush session token are stored exclusively on your computer,
+                  encrypted by your operating system keyring via Electron <code>safeStorage</code>.
+                  They are not uploaded to AutoPush cloud backups.
+                </li>
+                <li>
+                  <strong>OAuth token exchange:</strong> AutoPush uses a backend API solely to
+                  exchange authorization codes and refresh access tokens with Google without
+                  bundling OAuth client secrets into the desktop app. Your YouTube tokens are not
+                  persisted on the backend server.
+                </li>
+                <li>
+                  <strong>Optional AutoPush account &amp; cloud backup:</strong> If you create an
+                  AutoPush account, your email address is used for authentication and transactional
+                  emails (welcome and password reset). Your vault metadata (chats, saved prompts,
+                  and job history) is encrypted with <code>AES-256-GCM</code> using a key derived
+                  from your password (<code>scrypt</code>) before being stored via UploadThing.
+                  Plaintext passwords are never stored.
+                </li>
+                <li>
+                  <strong>Generated videos:</strong> Video files you generate are stored locally
+                  under Electron user data and, when signed in, backed up to your account storage
+                  folder (identified only by a SHA-256 hash of your email).
+                </li>
+              </ul>
+            </section>
+
+            <section>
+              <h2>5. Data Sharing</h2>
+              <p>
+                AutoPush does not sell or rent personal information. Data is only sent to third
+                parties strictly necessary to operate features you request:
+              </p>
+              <ul>
+                <li><strong>xAI (Grok API)</strong> — prompts and optional first-frame images you submit for video generation.</li>
+                <li><strong>Google / YouTube API</strong> — OAuth authentication and videos you choose to upload.</li>
+                <li><strong>UploadThing</strong> — encrypted vault backups and video backups for signed-in AutoPush accounts.</li>
+                <li><strong>Resend</strong> — welcome, password-reset code, and password-changed emails for signed-in AutoPush accounts.</li>
+              </ul>
+            </section>
+
+            <section>
+              <h2>6. Revoking Access &amp; Deleting Data</h2>
+              <ul>
+                <li>
+                  <strong>Disconnect YouTube:</strong> Remove the channel inside AutoPush
+                  (<strong>Accounts</strong>) or revoke access anytime at
+                  <a
+                    href="https://myaccount.google.com/connections"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Google Account Connections
+                  </a>
+                  .
+                </li>
+                <li>
+                  <strong>Clear local data:</strong> Sign out inside AutoPush to wipe local
+                  videos, chats, saved prompts, session tokens, and connected provider copies from
+                  your device.
+                </li>
+                <li>
+                  <strong>Delete cloud backup:</strong> Contact us below from your account email to
+                  request permanent deletion of your backed-up vault and clips.
+                </li>
+              </ul>
+            </section>
+
+            <section>
+              <h2>7. Contact</h2>
+              <p>
+                Questions or deletion requests can be sent to
+                <a href="mailto:admin@moinuddin.site">admin@moinuddin.site</a>.
+              </p>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>AutoPush Desktop</span>
+        <div class="footer-links">
+          <a href="./">Download</a>
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="https://github.com/noobyco/autopush" target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
