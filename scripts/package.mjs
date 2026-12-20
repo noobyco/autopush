@@ -12,14 +12,22 @@ if (url) {
   );
 }
 
+const platform = process.env.AUTOPUSH_PLATFORM || process.platform;
+const arch = process.env.AUTOPUSH_ARCH || process.arch;
+const iconPath = join(import.meta.dirname, "../desktop/brand/logo.png");
+const canSetIcon =
+  platform === "linux" || (platform === process.platform && platform !== "linux");
+
 const paths = await packager({
   dir: ".",
   name: "AutoPush",
+  platform,
+  arch,
   out: process.env.AUTOPUSH_BUILD_DIR || "out",
   overwrite: true,
   prune: false,
   asar: true,
-  icon: join(import.meta.dirname, "../desktop/brand/logo.png"),
+  ...(canSetIcon ? { icon: iconPath } : {}),
   ignore: /^\/(?!(desktop\/|desktop$|dist\/|dist$|package[.]json$)).+/,
   afterCopy: [
     async ({ buildPath }) => {

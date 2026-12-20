@@ -4,10 +4,15 @@
   const API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
 
   const OS_META = {
-    linux: {
-      label: "Linux (x64)",
-      match: /linux-x64\.tar\.gz$|linux-x64\.AppImage$/i,
+    "linux-tar": {
+      label: "Linux (.tar.gz)",
+      match: /linux-x64\.tar\.gz$/i,
       note: "",
+    },
+    "linux-appimage": {
+      label: "Linux (AppImage)",
+      match: /linux-x64\.AppImage$/i,
+      note: "Make it executable once: chmod +x AutoPush-linux-x64.AppImage && ./AutoPush-linux-x64.AppImage",
     },
     "macos-arm64": {
       label: "macOS (Apple Silicon)",
@@ -45,7 +50,7 @@
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes("win")) osSelect.value = "windows";
   else if (ua.includes("mac")) osSelect.value = "macos-arm64";
-  else osSelect.value = "linux";
+  else osSelect.value = "linux-tar";
 
   function formatBytes(bytes) {
     if (!bytes) return "";
@@ -75,7 +80,7 @@
       : releases.find((r) => r.tag_name === chosen);
 
     // Linux terminal one-liner
-    if (os === "linux") {
+    if (os === "linux-tar" || os === "linux-appimage") {
       cmdLinux.textContent = isLatest
         ? `curl -fsSL ${INSTALL_SCRIPT_URL} | sh`
         : `curl -fsSL ${INSTALL_SCRIPT_URL} | AUTOPUSH_VERSION=${chosen} sh`;
