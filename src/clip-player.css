@@ -1,0 +1,216 @@
+.clip-slot,
+.clip-player {
+  min-width: 0;
+  width: 100%;
+}
+.clip-player {
+  position: relative;
+  container-type: inline-size;
+}
+.clip-player video {
+  display: block;
+  width: 100%;
+  object-fit: contain;
+  cursor: pointer;
+}
+.clip-controls,
+.clip-message {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  inset: auto 6px 6px;
+  padding: 3px;
+  gap: 2px;
+  font-size: 12px;
+}
+.clip-controls {
+  --video-ink: var(--background);
+  --video-shadow: var(--foreground);
+  color: var(--video-ink);
+  background: transparent;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+html.dark .clip-controls {
+  --video-ink: var(--foreground);
+  --video-shadow: var(--background);
+}
+.clip-controls button[data-slot]:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--muted) 82%, transparent);
+  color: var(--foreground);
+}
+.clip-controls svg {
+  filter: drop-shadow(0 1px 2px var(--video-shadow)) drop-shadow(0 0 1px var(--video-shadow));
+}
+.clip-controls > span {
+  text-shadow: 0 1px 2px var(--video-shadow), 0 0 3px var(--video-shadow);
+  margin-right: auto;
+  padding-inline: 3px;
+}
+.clip-controls button[data-slot],
+.clip-message button[data-slot] {
+  min-height: 32px;
+  width: 32px;
+  color: inherit;
+}
+.clip-controls input {
+  flex: 1 0 95%;
+  width: 95%;
+  margin-inline: 6px;
+  height: 14px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.clip-message {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--popover-foreground);
+  background: color-mix(
+    in srgb,
+    var(--popover) var(--glass, 100%),
+    transparent
+  );
+  backdrop-filter: blur(14px);
+  inset: 6px 6px auto;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.clip-message button[draggable] {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  cursor: grab;
+  padding: 4px;
+}
+.clip-message svg {
+  flex: none;
+  width: 16px;
+}
+.clip-menu[data-slot] {
+  min-width: min(204px, calc(100vw - 16px));
+}
+.clip-menu > [role="presentation"],
+.clip-menu > div:not([role]) {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.clip-menu svg {
+  width: 15px;
+  height: 15px;
+}
+.clip-dialog[open] {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--foreground);
+  overflow: hidden;
+}
+.clip-dialog::backdrop {
+  background: color-mix(in srgb, var(--background) 54%, transparent);
+  backdrop-filter: blur(var(--fullscreen-blur, 20.8px));
+}
+.clip-dialog > button[data-slot] {
+  position: absolute;
+  inset: 12px 12px auto auto;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  z-index: 1;
+}
+.clip-dialog[open] .clip-player {
+  width: min(96dvw, calc(94dvh * var(--clip-ratio, 1)));
+  min-width: min(96dvw, 210px);
+}
+.clip-dialog[open] .clip-player video {
+  width: 100%;
+  height: auto;
+  max-width: 96dvw;
+  max-height: 94dvh;
+  aspect-ratio: auto;
+  margin: 0;
+  background: transparent;
+  border-radius: 10px;
+}
+.clip-dialog[open] .clip-controls {
+  max-width: 600px;
+  margin-inline: auto;
+}
+body:has(.clip-dialog[open]) {
+  overflow: hidden;
+}
+@container (max-width: 245px) {
+  .clip-controls > span {
+    display: none;
+  }
+  .clip-controls {
+    justify-content: space-between;
+  }
+}
+@media (pointer: coarse) {
+  .clip-controls button[data-slot] {
+    min-height: 40px;
+    width: 40px;
+  }
+}
+
+.clip-controls .clip-volume {
+  display: none;
+  flex: 0 0 60px;
+  width: 60px;
+}
+@container (min-width: 335px) {
+  .clip-controls .clip-volume {
+    display: block;
+  }
+}
+@media (hover: hover) {
+  .clip-player[data-playing="true"]:not(
+      :hover,
+      :focus-within,
+      :has([aria-expanded="true"])
+    )
+    .clip-controls {
+    opacity: 0;
+  }
+}
+
+.clip-controls .clip-seek {
+  appearance: none;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+}
+.clip-seek::-webkit-slider-runnable-track {
+  height: 5px;
+  border: 1px solid color-mix(in srgb, var(--video-ink) 80%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: 0 0 2px var(--video-shadow);
+}
+.clip-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 1px var(--video-ink);
+}
+.clip-seek:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}

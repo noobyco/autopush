@@ -79,3 +79,11 @@ Prompts, job history, temporary first frames, resumable session URLs and MP4s ar
 - `npm run package` builds an unsigned host executable under `out/` containing only `api.json` (no secrets). Keep the executable with its supporting files.
 
 [Video generation](https://docs.x.ai/developers/model-capabilities/video/generation) · [Standard pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5) · [Lite pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5-lite) · [Shorts eligibility](https://support.google.com/youtube/answer/15424877) · [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Resumable uploads](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol) · [Publishing fields](https://developers.google.com/youtube/v3/docs/videos)
+
+## Desktop updates
+
+Open **Settings → About AutoPush** to check for a newer stable GitHub release or copy runtime details. Automatic checks run at startup and every six hours while enabled in General. The sidebar shows release notes and download progress. Downloading and restarting are separate user actions.
+
+Publish a new stable tag such as `v0.2.0` through the release workflow. It derives the packaged version from the tag. Use a new tag for each build, and edit the GitHub release description to provide user-facing notes. Keep the installer filenames in electron-builder.yml aligned with desktop/updates.mjs. The updater requires GitHub's SHA-256 asset digest and verifies the file before installation.
+
+The first release containing the updater must be installed manually. Subsequent updates use NSIS on Windows, replace a writable AppImage on Linux, or stage a verified app bundle beside the installed app on macOS. Install the Mac app outside its disk image first. Development and unpacked Linux builds can download and reveal the installer for manual installation. If the installation directory is read-only, use **Show installer** after the failed restart.

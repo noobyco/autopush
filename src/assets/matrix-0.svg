@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="600" viewBox="0 0 480 600"><defs>
+    <linearGradient id="g0" x1="0" y1="20" x2="0" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005518" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#00ff41" stop-opacity="0.65"/>
+      <stop offset="90%" stop-color="#00ff41" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#c8ffd4" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="g1" x1="0" y1="280" x2="0" y2="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005518" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#00ff41" stop-opacity="0.65"/>
+      <stop offset="90%" stop-color="#00ff41" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#c8ffd4" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="80" x2="0" y2="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005518" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#00ff41" stop-opacity="0.65"/>
+      <stop offset="90%" stop-color="#00ff41" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#c8ffd4" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="g3" x1="0" y1="340" x2="0" y2="570" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005518" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#00ff41" stop-opacity="0.65"/>
+      <stop offset="90%" stop-color="#00ff41" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#c8ffd4" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="g4" x1="0" y1="10" x2="0" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005518" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#00ff41" stop-opacity="0.65"/>
+      <stop offset="90%" stop-color="#00ff41" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#c8ffd4" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="g5" x1="0" y1="190" x2="0" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005518" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#00ff41" stop-opacity="0.65"/>
+      <stop offset="90%" stop-color="#00ff41" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#c8ffd4" stop-opacity="1"/>
+    </linearGradient></defs><text font-family="monospace" font-size="13" font-weight="600" fill="url(#g0)"><tspan x="24" y="20">0</tspan><tspan x="24" y="36">1</tspan><tspan x="24" y="52">C</tspan><tspan x="24" y="68">7</tspan><tspan x="24" y="84">M</tspan><tspan x="24" y="100">4</tspan><tspan x="24" y="116">A</tspan><tspan x="24" y="132">9</tspan><tspan x="24" y="148">T</tspan><tspan x="24" y="164">2</tspan><tspan x="24" y="180">R</tspan><tspan x="24" y="196">1</tspan><tspan x="24" y="212">X</tspan></text><text font-family="monospace" font-size="13" font-weight="600" fill="url(#g1)"><tspan x="108" y="280">9</tspan><tspan x="108" y="296">A</tspan><tspan x="108" y="312">3</tspan><tspan x="108" y="328">F</tspan><tspan x="108" y="344">0</tspan><tspan x="108" y="360">E</tspan><tspan x="108" y="376">8</tspan><tspan x="108" y="392">C</tspan><tspan x="108" y="408">1</tspan><tspan x="108" y="424">D</tspan><tspan x="108" y="440">7</tspan><tspan x="108" y="456">B</tspan><tspan x="108" y="472">2</tspan><tspan x="108" y="488">4</tspan></text><text font-family="monospace" font-size="13" font-weight="600" fill="url(#g2)"><tspan x="196" y="80">1</tspan><tspan x="196" y="96">0</tspan><tspan x="196" y="112">1</tspan><tspan x="196" y="128">1</tspan><tspan x="196" y="144">0</tspan><tspan x="196" y="160">C</tspan><tspan x="196" y="176">3</tspan><tspan x="196" y="192">M</tspan><tspan x="196" y="208">8</tspan><tspan x="196" y="224">X</tspan><tspan x="196" y="240">4</tspan><tspan x="196" y="256">2</tspan></text><text font-family="monospace" font-size="13" font-weight="600" fill="url(#g3)"><tspan x="278" y="340">Z</tspan><tspan x="278" y="356">7</tspan><tspan x="278" y="372">K</tspan><tspan x="278" y="388">2</tspan><tspan x="278" y="404">M</tspan><tspan x="278" y="420">9</tspan><tspan x="278" y="436">Q</tspan><tspan x="278" y="452">4</tspan><tspan x="278" y="468">R</tspan><tspan x="278" y="484">1</tspan><tspan x="278" y="500">V</tspan><tspan x="278" y="516">8</tspan></text><text font-family="monospace" font-size="13" font-weight="600" fill="url(#g4)"><tspan x="356" y="10">4</tspan><tspan x="356" y="26">8</tspan><tspan x="356" y="42">2</tspan><tspan x="356" y="58">9</tspan><tspan x="356" y="74">C</tspan><tspan x="356" y="90">0</tspan><tspan x="356" y="106">X</tspan><tspan x="356" y="122">1</tspan><tspan x="356" y="138">F</tspan><tspan x="356" y="154">7</tspan><tspan x="356" y="170">E</tspan><tspan x="356" y="186">3</tspan></text><text font-family="monospace" font-size="13" font-weight="600" fill="url(#g5)"><tspan x="432" y="190">M</tspan><tspan x="432" y="206">4</tspan><tspan x="432" y="222">T</tspan><tspan x="432" y="238">9</tspan><tspan x="432" y="254">R</tspan><tspan x="432" y="270">1</tspan><tspan x="432" y="286">X</tspan><tspan x="432" y="302">0</tspan><tspan x="432" y="318">C</tspan><tspan x="432" y="334">7</tspan><tspan x="432" y="350">A</tspan><tspan x="432" y="366">2</tspan><tspan x="432" y="382">8</tspan></text></svg>

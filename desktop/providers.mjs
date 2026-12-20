@@ -7,6 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const google = "https://www.googleapis.com";
 const grok = "https://api.grok.com/v1/videos";
+const synthesia = "https://api.synthesia.io/v2/videos";
+const ltx = "https://api.ltx.io/v2/text-to-video";
 const auth = (key) => ({ Authorization: "Bearer " + key });
 async function request(url, options = {}) {
   const r = await fetch(url, {
@@ -37,8 +39,10 @@ function post(data, key) {
     body: JSON.stringify(data),
   };
 }
-export async function generate(job, key, save, path) {
-  if (!key) throw Error("Connect your Grok account in Accounts.");
+export async function generate(job, key, save, path, sourcePath) {
+  if (!key) throw Error("Connect the selected provider in Accounts.");
+  if (job.model === "synthesia-video") return generateSynthesia(job, key, save, path);
+  if (job.model === "ltx-video") return generateLtx(job, key, save, path);
   if (!job.request) {
     const { prompt, model, duration, aspect_ratio, resolution } = job;
     const input = job.image
@@ -54,8 +58,21 @@ export async function generate(job, key, save, path) {
       : { aspect_ratio };
     const result = await (
       await request(
-        grok + "/generations",
-        post({ prompt, model, duration, ...input, resolution }, key),
+        grok + (job.sourceId ? "/edits" : "/generations"),
+        job.sourceId
+          ? post(
+              {
+                prompt,
+                model,
+                video: {
+                  url:
+                    "data:video/mp4;base64," +
+                    (await readFile(sourcePath, "base64")),
+                },
+              },
+              key,
+            )
+          : post({ prompt, model, duration, ...input, resolution }, key),
       )
     ).json();
     if (!result.request_id) throw Error("Missing Grok request ID.");
@@ -100,6 +117,67 @@ export async function generate(job, key, save, path) {
     await delay(5000);
   }
   throw Error("Still waiting for Grok. Resume to check again.");
+}
+
+async function downloadVideo(url, path) {
+  const target = new URL(url);
+  if (target.protocol !== "https:") throw Error("Provider returned an unsafe video URL.");
+  const r = await request(target, { signal: AbortSignal.timeout(300000) });
+  try {
+    await pipeline(r.body, createWriteStream(path + ".part", { mode: 0o600 }));
+    await rename(path + ".part", path);
+  } finally {
+    await rm(path + ".part", { force: true });
+  }
+}
+
+async function generateSynthesia(job, key, save, path) {
+  if (!job.request) {
+    const created = await (await request(synthesia, {
+      method: "POST",
+      headers: { Authorization: key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: job.title,
+        aspectRatio: job.aspect_ratio === "9:16" ? "9:16" : "16:9",
+        input: [{ scriptText: job.prompt, avatar: "anna_costume1_cameraA", background: "off_white" }],
+      }),
+    })).json();
+    if (!created.id) throw Error("Synthesia did not return a video ID.");
+    job.request = created.id;
+    save();
+  }
+  for (let i = 0; i < 360; i++) {
+    const result = await (await request(synthesia + "/" + encodeURIComponent(job.request), { headers: { Authorization: key } })).json();
+    if (result.status === "complete") {
+      if (!result.download) throw Error("Synthesia completed without a download URL.");
+      return downloadVideo(result.download, path);
+    }
+    if (!["in_progress", "queued", "pending"].includes(result.status)) throw Error("Synthesia job " + result.status + ".");
+    await delay(5000);
+  }
+  throw Error("Still waiting for Synthesia. Resume to check again.");
+}
+
+async function generateLtx(job, key, save, path) {
+  if (!job.request) {
+    const created = await (await request(ltx, {
+      ...post({ prompt: job.prompt, model: job.ltxModel || "ltx-2-5-fast", duration: job.duration, resolution: job.resolution === "1080p" ? "1920x1080" : job.resolution === "480p" ? "854x480" : "1280x720" }, key),
+    })).json();
+    if (!created.id) throw Error("LTX did not return a job ID.");
+    job.request = created.id;
+    save();
+  }
+  for (let i = 0; i < 360; i++) {
+    const result = await (await request(ltx + "/" + encodeURIComponent(job.request), { headers: auth(key) })).json();
+    if (["completed", "complete", "succeeded"].includes(result.status)) {
+      const url = result.video_url || result.video?.url || result.output?.url;
+      if (!url) throw Error("LTX completed without a video URL.");
+      return downloadVideo(url, path);
+    }
+    if (!["pending", "processing", "queued", "in_progress"].includes(result.status)) throw Error("LTX job " + result.status + ".");
+    await delay(5000);
+  }
+  throw Error("Still waiting for LTX. Resume to check again.");
 }
 
 async function token(client, fields) {
@@ -276,6 +354,67 @@ export async function upload(job, account, path, save, api) {
 }
 
 export async function verifyKey(key) {
+  return (await inspectGrok(key)).name;
+}
+
+async function fetchJsonSafe(url, headers, timeoutMs = 15000) {
+  try {
+    const r = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: "error",
+    });
+    if (!r.ok) return { ok: false, status: r.status, data: null };
+    return { ok: true, status: r.status, data: await r.json().catch(() => null) };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+function formatText(value) {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) {
+    const items = value
+      .map((item) => (typeof item === "string" ? item : item?.id || item?.name || ""))
+      .filter(Boolean);
+    return items.length ? items.slice(0, 8).join(", ") : null;
+  }
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  const text = String(value).trim();
+  return text || null;
+}
+
+function formatDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? formatText(value) : date.toLocaleDateString();
+}
+
+function formatCredits(obj) {
+  if (!obj || typeof obj !== "object") return null;
+  for (const key of [
+    "remaining_credits",
+    "remainingCredits",
+    "credits_remaining",
+    "creditsRemaining",
+    "credits",
+    "balance",
+    "available_credits",
+  ]) {
+    const v = obj[key];
+    if (v !== undefined && v !== null) {
+      if (typeof v === "object") {
+        const inner = v.remaining ?? v.available ?? v.amount ?? v.balance;
+        if (inner !== undefined && inner !== null) return String(inner);
+      } else {
+        return String(v);
+      }
+    }
+  }
+  return null;
+}
+
+async function inspectGrok(key) {
   if (!key || /\s/.test(key)) throw Error("Enter a valid xAI API key.");
   let response;
   try {
@@ -298,5 +437,111 @@ export async function verifyKey(key) {
   const info = await response.json();
   if (info.api_key_blocked || info.api_key_disabled || info.team_blocked)
     throw Error("This key or its team is disabled or blocked.");
-  return info.name || "Grok";
+  const name = info.name || "Grok";
+  return {
+    name,
+    details: {
+      name: formatText(info.name),
+      keyId: formatText(info.redacted_api_key || info.api_key_id || info.id),
+      status: formatText(info.status) || "Active",
+      plan: formatText(info.plan || info.tier || info.subscription_tier),
+      credits: formatCredits(info),
+      workspace: formatText(info.team_id || info.organization_id || info.user_id),
+      created: formatDate(info.create_time || info.created_at),
+      scopes: formatText(info.acls || info.permissions || info.scopes),
+      models: formatText(info.models),
+      videos: null,
+    },
+  };
+}
+
+async function inspectSynthesia(key) {
+  if (!key || /\s/.test(key)) throw Error("Enter a valid Synthesia API key.");
+  const headers = { Authorization: key };
+  const [videosRes, billingRes] = await Promise.all([
+    fetchJsonSafe(synthesia + "?limit=1", headers),
+    fetchJsonSafe("https://api.synthesia.io/v2/billing", headers),
+  ]);
+  if (!videosRes.ok) {
+    if (videosRes.status === 0)
+      throw Error("Cannot reach Synthesia. Check your connection and try again.");
+    throw Error(
+      [401, 403].includes(videosRes.status)
+        ? "Synthesia rejected this key. Check the key and its permissions."
+        : "Synthesia verification failed (" + videosRes.status + "). Try again later.",
+    );
+  }
+  const vData = videosRes.data || {};
+  const bData = billingRes.ok ? billingRes.data || {} : {};
+  const totalVideos =
+    typeof vData.total === "number"
+      ? String(vData.total)
+      : Array.isArray(vData.videos)
+        ? String(vData.videos.length)
+        : null;
+  const workspace = formatText(
+    bData.workspace_name || bData.workspace?.name || bData.account_name || vData.workspace_name,
+  );
+  const name = workspace || "Synthesia";
+  return {
+    name,
+    details: {
+      name: workspace || "Synthesia",
+      keyId: formatText(bData.api_key_id || bData.account_id || bData.id),
+      status: formatText(bData.status) || "Active",
+      plan: formatText(bData.plan || bData.plan_name || bData.tier || bData.subscription?.plan),
+      credits: formatCredits(bData),
+      workspace: formatText(bData.workspace_id || bData.workspace?.id || workspace),
+      created: formatDate(bData.billing_period_start || bData.created_at),
+      scopes: formatText(bData.scopes || bData.permissions),
+      models: null,
+      videos: totalVideos,
+    },
+  };
+}
+
+async function inspectLtx(key) {
+  if (!key || /\s/.test(key)) throw Error("Enter a valid LTX API key.");
+  const headers = auth(key);
+  const [accountRes, modelsRes] = await Promise.all([
+    fetchJsonSafe("https://api.ltx.io/v2/account", headers),
+    fetchJsonSafe("https://api.ltx.io/v2/models", headers),
+  ]);
+  const statuses = [accountRes.status, modelsRes.status];
+  if (statuses.every((s) => s === 0))
+    throw Error("Cannot reach LTX. Check your connection and try again.");
+  if (statuses.some((s) => s === 401 || s === 403) && !accountRes.ok && !modelsRes.ok)
+    throw Error("LTX rejected this key. Check the key and its permissions.");
+  const aData = accountRes.ok ? accountRes.data || {} : {};
+  const mData = modelsRes.ok ? modelsRes.data || {} : {};
+  const modelList = Array.isArray(mData)
+    ? mData
+    : Array.isArray(mData.models)
+      ? mData.models
+      : Array.isArray(mData.data)
+        ? mData.data
+        : null;
+  const name = formatText(aData.name || aData.email || aData.account_name) || "LTX";
+  return {
+    name,
+    details: {
+      name,
+      keyId: formatText(aData.id || aData.account_id || aData.key_id),
+      status: formatText(aData.status) || "Active",
+      plan: formatText(aData.plan || aData.tier || aData.subscription),
+      credits: formatCredits(aData),
+      workspace: formatText(aData.organization || aData.workspace || aData.team_id),
+      created: formatDate(aData.created_at),
+      scopes: formatText(aData.scopes || aData.permissions),
+      models: formatText(modelList),
+      videos:
+        typeof aData.video_count === "number" ? String(aData.video_count) : null,
+    },
+  };
+}
+
+export async function inspectKey(provider, key) {
+  if (provider === "synthesia") return inspectSynthesia(key);
+  if (provider === "ltx") return inspectLtx(key);
+  return inspectGrok(key);
 }

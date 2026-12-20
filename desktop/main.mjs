@@ -1,17 +1,22 @@
+import { createUpdates } from "./updates.mjs";
+import { randomUUID } from "node:crypto";
+import { copyFile, stat } from "node:fs/promises";
 import {
   app,
   BrowserWindow,
+  Notification,
+  nativeImage,
+  clipboard,
   ipcMain,
   shell,
   dialog,
   protocol,
-  net,
   safeStorage,
   session,
 } from "electron";
 import { dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
-import { pathToFileURL } from "node:url";
+import { cpus, freemem, homedir, totalmem } from "node:os";
+import { clipResponse } from "./clip-response.mjs";
 import {
   existsSync,
   readFileSync,
@@ -20,14 +25,21 @@ import {
   mkdirSync,
   readdirSync,
   rmSync,
+  statfsSync,
 } from "node:fs";
-import { generate, connect, upload, verifyKey } from "./providers.mjs";
+import {
+  generate,
+  connect,
+  upload,
+  inspectKey,
+} from "./providers.mjs";
 import { desktopClient } from "./google.mjs";
 import { apiUrl, createApiClient, validateApiUrl } from "./api.mjs";
 import { uploadthingToken } from "./token.mjs";
 import { clipKey, createStore, remoteStore, vaultKey } from "./cloud.mjs";
 import {
   createBackup,
+  saveProfilePhoto,
   pullBackup,
   pullSession,
   pushBackup,
@@ -36,7 +48,7 @@ import {
 import { unpackVault } from "./crypto.mjs";
 import { completeReset, requestReset } from "./recovery.mjs";
 import { mailConfig, sendMail, welcomeMessage } from "./mail.mjs";
-import { createJobs, publishing } from "./jobs.mjs";
+import { createEdit, createJobs, publishing } from "./jobs.mjs";
 
 import {
   profiles,
@@ -47,6 +59,7 @@ import {
   add,
   change,
   grokProfile,
+  apiProfile,
   jobAccounts,
 } from "./accounts.mjs";
 if (
@@ -90,7 +103,12 @@ async function start() {
     secure && existsSync(vault)
       ? JSON.parse(safeStorage.decryptString(readFileSync(vault)))
       : {};
-  let accounts = profiles(saved, process.env.XAI_API_KEY);
+  const envKey = process.env.XAI_API_KEY?.trim();
+  const envId = envKey && grokProfile(envKey, "Environment").id;
+  let accounts = profiles(
+    saved,
+    saved.environmentId === envId ? envKey : undefined,
+  );
   function setAccounts(next) {
     if (secure)
       write(
@@ -166,6 +184,7 @@ async function start() {
   let syncing = false;
   let syncError = "";
   let syncTimer;
+  let backupPending = false;
   function expire() {
     const next = prune(accounts);
     if (next === accounts) return false;
@@ -195,15 +214,31 @@ async function start() {
   function handleAuthError(error) {
     if (error?.status === 401 && accounts.cloud?.token) {
       const next = { ...accounts, cloud: undefined };
-      setAccounts(profiles(storedProfiles(next), process.env.XAI_API_KEY));
+      setAccounts(
+        profiles(
+          storedProfiles(next),
+          next.environmentId === envId ? envKey : undefined,
+        ),
+      );
       syncError = "Your session expired or was revoked. Please sign in again.";
       return true;
     }
     return false;
   }
+  const grokChecks = new Map();
+  const providerChecks = new Map();
+  const providerKey = (provider, id) => (id ? `${provider}:${id}` : "");
   const snapshot = () => ({
+    grokCheck: grokChecks.get(accounts.grokId),
+    providerChecks: {
+      grok: providerChecks.get(providerKey("grok", accounts.grokId)),
+      synthesia: providerChecks.get(providerKey("synthesia", accounts.synthesiaId)),
+      ltx: providerChecks.get(providerKey("ltx", accounts.ltxId)),
+    },
     secure,
+    hasEnvironmentKey: !!envId && !accounts.grok.some((g) => g.id === envId),
     googleReady: !!(googleClient || remoteGoogle?.ready),
+    googleRequiresSession: api.ready,
     cloudReady: store.ready,
     mailReady: api.ready || mailConfig().ready,
     syncing,
@@ -246,11 +281,10 @@ async function start() {
   );
   protocol.handle("clip", (req) => {
     const job = jobs.find(
-      (j) =>
-        validJobId(j.id) && j.id === new URL(req.url).hostname && j.local,
+      (j) => validJobId(j.id) && j.id === new URL(req.url).hostname && j.local,
     );
     return job
-      ? net.fetch(pathToFileURL(path(job)).href, { headers: req.headers })
+      ? clipResponse(req, path(job))
       : new Response(null, { status: 404 });
   });
   function applyRestored(restored) {
@@ -294,18 +328,32 @@ async function start() {
       void backupNow();
     }, 1200);
   }
+  function finishSync() {
+    syncing = false;
+    if (backupPending) {
+      backupPending = false;
+      queueBackup();
+    }
+    if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+  }
   async function backupNow() {
-    if (!store.ready || !accounts.cloud || syncing) return;
+    if (!store.ready || !accounts.cloud) return;
+    if (syncing) {
+      backupPending = true;
+      return;
+    }
     syncing = true;
     syncError = "";
     if (!win.isDestroyed()) win.webContents.send("update", snapshot());
     try {
-      await pushBackup(store, accounts, state, path);
+      const cloud = accounts.cloud;
+      const photo = await pushBackup(store, accounts, state, path);
+      if (accounts.cloud === cloud && photo !== undefined && photo !== cloud.photo)
+        setAccounts({ ...accounts, cloud: { ...cloud, photo } });
     } catch (error) {
       if (!handleAuthError(error)) syncError = error.message;
     } finally {
-      syncing = false;
-      if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+      finishSync();
     }
   }
   function save() {
@@ -323,9 +371,9 @@ async function start() {
         if (!j) break;
         try {
           expire();
-          let grok;
+          let provider;
           try {
-            ({ grok } = jobAccounts(accounts, j));
+            ({ provider } = jobAccounts(accounts, j));
           } catch (error) {
             state.paused = true;
             j.error = error.message;
@@ -336,7 +384,13 @@ async function start() {
           if (!j.local) {
             j.state = "Generating";
             save();
-            await generate(j, grok.key, save, path(j));
+            await generate(
+              j,
+              provider.key,
+              save,
+              path(j),
+              j.sourceId && !j.request ? path({ id: j.sourceId }) : undefined,
+            );
             j.local = true;
             rmSync(path(j) + ".image", { force: true });
           }
@@ -363,7 +417,11 @@ async function start() {
     }
   }
   for (const j of jobs) {
-    if (!j.local && !j.grokId && (saved.key || accounts.grok.length === 1)) {
+    if (
+      !j.local &&
+      !j.grokId &&
+      (saved.key || accounts.grok.length === 1)
+    ) {
       j.grokId = accounts.grok[0].id;
       j.grokName = accounts.grok[0].name;
     }
@@ -371,7 +429,7 @@ async function start() {
       if (j.state === "Generating" && !j.request) {
         j.state = "Failed";
         j.error =
-          "Interrupted before confirmation. Check xAI usage before generating again.";
+          "Interrupted before confirmation. Check provider usage before generating again.";
       } else j.state = "Queued";
     }
   }
@@ -388,11 +446,51 @@ async function start() {
     if (expire()) save();
   }, 15000).unref();
   let connecting = false;
+  const updates = createUpdates(
+    (value) => {
+      if (!win.isDestroyed()) win.webContents.send("app-update", value);
+    },
+    () => busy || syncing || connecting || jobs.some(j =>
+      ["Generating", "Uploading"].includes(j.state)),
+  );
+  ipcMain.handle("app-update", (event, action) => {
+    if (event.senderFrame !== win.webContents.mainFrame) throw Error("Invalid frame");
+    return updates.handle(action);
+  });
+  ipcMain.on("drag-clip", (event, id) => {
+    if (event.senderFrame !== win.webContents.mainFrame) return;
+    const job = jobs.find(item => item.id === id && item.local);
+    if (!job || !existsSync(path(job))) return;
+    event.sender.startDrag({
+      file: path(job),
+      icon: nativeImage.createFromPath(join(import.meta.dirname, "brand/logo.png")).resize({ width: 40 }),
+    });
+  });
   ipcMain.handle("studio", async (event, action, v) => {
     if (event.senderFrame !== win.webContents.mainFrame)
       throw Error("Invalid frame");
+    if (updates.installing()) throw Error("Update in progress.");
+    if (action === "copyAppDetails" && typeof v === "string") {
+      clipboard.writeText(v.slice(0, 512));
+      return;
+    }
+    if (action === "notifyJob") {
+      const job = jobs.find(j => j.id === v && ["Ready", "Uploaded", "Failed"].includes(j.state));
+      if (job && !win.isFocused() && Notification.isSupported()) {
+        const alert = new Notification({
+          title: "AutoPush",
+          body: { Ready: "Your video is ready.", Uploaded: "YouTube upload complete.", Failed: "A video job needs attention." }[job.state],
+        });
+        alert.on("click", () => { if (!win.isDestroyed()) { win.show(); win.focus(); } });
+        alert.show();
+      }
+      return;
+    }
     if (expire()) save();
-    if (["key", "connect"].includes(action) && !secure)
+    if (
+      ["key", "connect", "connectEnvironment"].includes(action) &&
+      !secure
+    )
       throw Error(
         "Unlock the system keyring and restart AutoPush to save accounts.",
       );
@@ -400,15 +498,87 @@ async function start() {
     switch (action) {
       case "load":
         return snapshot();
-      case "key": {
-        const key = v.key.trim();
-        const name = await verifyKey(key);
-        setAccounts(
-          add(accounts, "grok", {
-            ...grokProfile(key, v.name.trim() || name),
-            expiresAt: expiration(v.term),
+      case "checkGrok": {
+        const profile = accounts.grok.find((item) => item.id === accounts.grokId);
+        if (!profile || grokChecks.get(profile.id)?.pending) return snapshot();
+        const ck = providerKey("grok", profile.id);
+        grokChecks.set(profile.id, { pending: true });
+        providerChecks.set(ck, { pending: true });
+        win.webContents.send("update", snapshot());
+        try {
+          const result = await inspectKey("grok", profile.key);
+          const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
+          grokChecks.set(profile.id, check);
+          providerChecks.set(ck, check);
+        } catch (error) {
+          const check = { error: error.message, checkedAt: Date.now() };
+          grokChecks.set(profile.id, check);
+          providerChecks.set(ck, check);
+        }
+        if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+        return snapshot();
+      }
+      case "checkProviders": {
+        const targets = [
+          ["grok", accounts.grok.find((item) => item.id === accounts.grokId)],
+          ["synthesia", accounts.synthesia.find((item) => item.id === accounts.synthesiaId)],
+          ["ltx", accounts.ltx.find((item) => item.id === accounts.ltxId)],
+        ].filter(([, p]) => !!p);
+        if (!targets.length) return snapshot();
+        for (const [prov, profile] of targets) {
+          const ck = providerKey(prov, profile.id);
+          if (!providerChecks.get(ck)?.pending) {
+            providerChecks.set(ck, { ...providerChecks.get(ck), pending: true });
+            if (prov === "grok") grokChecks.set(profile.id, { ...grokChecks.get(profile.id), pending: true });
+          }
+        }
+        win.webContents.send("update", snapshot());
+        await Promise.all(
+          targets.map(async ([prov, profile]) => {
+            const ck = providerKey(prov, profile.id);
+            try {
+              const result = await inspectKey(prov, profile.key);
+              const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
+              providerChecks.set(ck, check);
+              if (prov === "grok") grokChecks.set(profile.id, check);
+            } catch (error) {
+              const check = { error: error.message, checkedAt: Date.now() };
+              providerChecks.set(ck, check);
+              if (prov === "grok") grokChecks.set(profile.id, check);
+            }
           }),
         );
+        if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+        return snapshot();
+      }
+      case "connectEnvironment": {
+        if (!envKey) throw Error("No environment key found.");
+        const result = await inspectKey("grok", envKey);
+        const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
+        grokChecks.set(envId, check);
+        providerChecks.set(providerKey("grok", envId), check);
+        setAccounts(
+          profiles(
+            {
+              ...storedProfiles(accounts),
+              environmentId: envId,
+              grokId: envId,
+            },
+            envKey,
+          ),
+        );
+        break;
+      }
+      case "key": {
+        const key = v.key.trim();
+        const provider = ["synthesia", "ltx"].includes(v.provider) ? v.provider : "grok";
+        const inspected = await inspectKey(provider, key);
+        const name = inspected.name || provider[0].toUpperCase() + provider.slice(1);
+        const profile = provider === "grok" ? grokProfile(key, name) : apiProfile(key, provider, name);
+        setAccounts(add(accounts, provider, profile));
+        const check = { authenticated: true, details: inspected.details, checkedAt: Date.now() };
+        providerChecks.set(providerKey(provider, profile.id), check);
+        if (provider === "grok") grokChecks.set(profile.id, check);
         break;
       }
       case "switch":
@@ -422,14 +592,16 @@ async function start() {
           expiration(v.term);
           if (api.ready) {
             if (!accounts.cloud?.token)
-              throw Error("Sign in to your AutoPush account before connecting YouTube.");
+              throw Error(
+                "Sign in to your AutoPush account before connecting YouTube.",
+              );
             remoteGoogle = await api.googleConfig();
             if (!remoteGoogle?.ready || !remoteGoogle?.clientId)
-              throw Error("YouTube sign-in is unavailable on the server.");
+              throw Error("Google sign-in is unavailable on the server.");
             googleClient = { client_id: remoteGoogle.clientId, remote: true };
           }
           if (!googleClient)
-            throw Error("YouTube sign-in is unavailable in this build.");
+            throw Error("Google sign-in is unavailable in this build.");
           const account = await connect(
             googleClient,
             (url) => shell.openExternal(url),
@@ -452,17 +624,30 @@ async function start() {
         }
         break;
       }
-      case "enqueue":
-        if (!v.grokId || v.grokId !== accounts.grokId)
-          throw Error("Select a Grok account and confirm again.");
+      case "enqueue": {
+        const selectedProvider = v.provider || "grok";
+        const selectedId = v.providerId || v.grokId;
+        if (!selectedId || selectedId !== accounts[selectedProvider + "Id"])
+          throw Error("Select a provider account and confirm again.");
         {
-          const batch = createJobs(v, currentChannel());
+          if (v.sourceId && v.frame)
+            throw Error("Cannot combine video and image.");
+          const batch = v.sourceId
+            ? [
+                createEdit(
+                  v,
+                  jobs.find((item) => item.id === v.sourceId),
+                ),
+              ]
+            : createJobs(v, currentChannel());
           const grok = accounts.grok.find((p) => p.id === v.grokId);
           for (const job of batch) {
             if (typeof v.chatId === "string" && v.chatId.length <= 64)
               job.chatId = v.chatId;
-            job.grokId = grok.id;
-            job.grokName = grok.name;
+            job.provider = selectedProvider;
+            job.providerId = selectedId;
+            job.grokId = selectedProvider === "grok" ? selectedId : undefined;
+            job.grokName = accounts[selectedProvider].find((p) => p.id === selectedId)?.name;
           }
           if (v.frame) {
             const { bytes, type, ratio } = v.frame;
@@ -483,6 +668,7 @@ async function start() {
           jobs.unshift(...batch.reverse());
         }
         break;
+      }
       case "pause":
         state.paused = !state.paused;
         break;
@@ -514,8 +700,20 @@ async function start() {
         break;
       case "delete":
         if (
+          jobs.some(
+            (item) =>
+              item.sourceId === j?.id &&
+              ["Queued", "Generating"].includes(item.state),
+          )
+        )
+          throw Error(
+            "Wait for the edit to finish before deleting its source.",
+          );
+        if (
           !j ||
-          !["Ready", "Cancelled", "Failed", "Uploaded"].includes(j.state)
+          !["Ready", "Cancelled", "Failed", "Uploaded"].includes(
+            j.state,
+          )
         )
           throw Error("Job in progress.");
         rmSync(path(j) + ".image", { force: true });
@@ -570,7 +768,13 @@ async function start() {
             const { salt, key } = unpackVault(blob, v.password);
             setAccounts({
               ...accounts,
-              cloud: sessionRecord(auth.email, auth.name, salt, key, auth.token),
+              cloud: sessionRecord(
+                auth.email,
+                auth.name,
+                salt,
+                key,
+                auth.token,
+              ),
             });
           } else {
             const auth = await api.login({
@@ -628,7 +832,7 @@ async function start() {
       }
       case "logout":
         wipeLocalLibrary();
-        setAccounts(profiles({}, process.env.XAI_API_KEY));
+        setAccounts(profiles({}));
         syncError = "";
         break;
       case "recover":
@@ -644,15 +848,105 @@ async function start() {
           });
         else await completeReset(store, v.email, v.code, v.password);
         return snapshot();
+      case "profilePhoto": {
+        const cloud = accounts.cloud;
+        if (!cloud || !store.ready) throw Error("Sign in to update your photo.");
+        let photo = null;
+        if (!v?.remove) {
+          const result = await dialog.showOpenDialog(win, {
+            title: "Choose profile photo",
+            properties: ["openFile"],
+            filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png"] }],
+          });
+          if (result.canceled) return snapshot();
+          const file = result.filePaths[0];
+          if ((await stat(file)).size > 10 * 1024 * 1024)
+            throw Error("Choose a JPG or PNG under 10 MB.");
+          const image = nativeImage.createFromPath(file);
+          if (image.isEmpty()) throw Error("Could not read that image.");
+          const { width, height } = image.getSize();
+          const side = Math.min(width, height);
+          const avatar = image.crop({
+            x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2),
+            width: side, height: side,
+          }).resize({ width: 192, height: 192, quality: "best" });
+          photo = "data:image/jpeg;base64," + avatar.toJPEG(86).toString("base64");
+        }
+        if (accounts.cloud !== cloud) throw Error("Account changed. Try again.");
+        if (syncing) throw Error("Wait for cloud sync to finish, then try again.");
+        syncing = true;
+        syncError = "";
+        try {
+          if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+          await saveProfilePhoto(store, cloud, photo);
+          if (accounts.cloud === cloud)
+            setAccounts({ ...accounts, cloud: { ...cloud, photo } });
+        } finally {
+          finishSync();
+        }
+        return snapshot();
+      }
       case "sync":
         if (api.ready) {
-    remoteGoogle = await api.googleConfig().catch(() => null);
-    if (remoteGoogle?.ready && remoteGoogle?.clientId)
-      googleClient = { client_id: remoteGoogle.clientId, remote: true };
-  }
-  await restoreCloud();
+          remoteGoogle = await api.googleConfig().catch(() => null);
+          if (remoteGoogle?.ready && remoteGoogle?.clientId)
+            googleClient = { client_id: remoteGoogle.clientId, remote: true };
+        }
+        await restoreCloud();
         await backupNow();
         return snapshot();
+      case "stats": {
+        const snap = cpus();
+        let idle = 0,
+          total = 0;
+        for (const c of snap) {
+          for (const v of Object.values(c.times)) total += v;
+          idle += c.times.idle;
+        }
+        const prev = globalThis.__apCpu;
+        globalThis.__apCpu = { idle, total };
+        const cpu =
+          prev && total > prev.total
+            ? Math.round((1 - (idle - prev.idle) / (total - prev.total)) * 100)
+            : 0;
+        const memTotal = totalmem();
+        const memUsed = memTotal - freemem();
+        let diskUsed = 0,
+          diskTotal = 0;
+        try {
+          const fs = statfsSync(existsSync(media) ? media : app.getPath("userData"));
+          diskTotal = fs.blocks * fs.bsize;
+          diskUsed = diskTotal - fs.bavail * fs.bsize;
+        } catch {}
+        return { cpu, memUsed, memTotal, diskUsed, diskTotal };
+      }
+      case "clipFullscreen":
+        return;
+      case "saveClip": {
+        if (!j?.local) throw Error("Video unavailable.");
+        const name = j.title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 80) || "AutoPush";
+        const result = await dialog.showSaveDialog(win, {
+          defaultPath: join(app.getPath("downloads"), name + ".mp4"),
+          filters: [{ name: "MP4 video", extensions: ["mp4"] }],
+        });
+        if (!result.canceled && result.filePath) await copyFile(path(j), result.filePath);
+        return;
+      }
+      case "sendClip": {
+        if (!j?.local) throw Error("Video unavailable.");
+        const link = v.link && j.video && ["public", "unlisted"].includes(j.visibility)
+          ? encodeURIComponent("https://youtu.be/" + j.video) : "";
+        const destinations = new Map([
+          ["WhatsApp", "https://web.whatsapp.com/" + (link ? "send?text=" + link : "")],
+          ["Telegram", link ? "https://t.me/share/url?url=" + link : "https://web.telegram.org/"],
+          ["Instagram", "https://www.instagram.com/direct/inbox/"],
+          ["Gmail", "https://mail.google.com/mail/?view=cm&fs=1&body=" + link],
+        ]);
+        const url = destinations.get(v.app);
+        if (!url) throw Error("Unknown sharing destination.");
+        await shell.openExternal(url);
+        return;
+      }
       case "show":
         if (j?.local) shell.showItemInFolder(path(j));
         return;

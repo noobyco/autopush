@@ -34,9 +34,7 @@ export function publishing(form, account) {
 export function createJobs(form, account) {
   const { model, duration, aspect_ratio, resolution } = form;
   if (
-    !["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"].includes(
-      model,
-    ) ||
+    (!["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite", "synthesia-video", "ltx-video"].includes(model)) ||
     !["9:16", "16:9", "1:1"].includes(aspect_ratio) ||
     !Number.isInteger(duration) ||
     duration < 1 ||
@@ -72,4 +70,23 @@ export function createJobs(form, account) {
       ...(form.auto ? publishing({ ...form, title, when }, account) : {}),
     };
   });
+}
+
+export function createEdit(form, source) {
+  if (!source?.local || !(source.duration > 0 && source.duration <= 8.7))
+    throw Error("Choose a saved video up to 8.7 seconds long.");
+  if (form.model !== "grok-imagine-video" || !form.prompt?.trim())
+    throw Error("Select an editing model and describe your changes.");
+  return {
+    id: randomUUID(),
+    sourceId: source.id,
+    created: Date.now(),
+    state: "Queued",
+    title: ("Edit · " + source.title).slice(0, 100),
+    prompt: form.prompt.trim(),
+    model: form.model,
+    duration: source.duration,
+    aspect_ratio: source.aspect_ratio,
+    resolution: source.resolution === "1080p" ? "720p" : source.resolution,
+  };
 }

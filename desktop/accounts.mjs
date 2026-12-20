@@ -4,11 +4,19 @@ export function grokProfile(key, name) {
   const id = createHash("sha256").update(key).digest("hex");
   return { id, key, name: name.trim().slice(0, 48) || "Grok" };
 }
+export function apiProfile(key, provider, name = provider) {
+  const value = String(key || '').trim();
+  if (!value || /\s/.test(value)) throw Error(`Enter a valid ${provider} API key.`);
+  const id = createHash('sha256').update(provider + ':' + value).digest('hex');
+  return { id, key: value, name: name.trim().slice(0, 48) || provider };
+}
 
 export function profiles(saved, environment) {
   const grok =
     saved.grok ?? (saved.key ? [grokProfile(saved.key, "Personal")] : []);
   const youtube = saved.youtube ?? (saved.account ? [saved.account] : []);
+  const synthesia = saved.synthesia ?? [];
+  const ltx = saved.ltx ?? [];
   const env = environment?.trim();
   if (env && !grok.some((p) => p.key === env))
     grok.push({ ...grokProfile(env, "Environment"), external: true });
@@ -17,7 +25,11 @@ export function profiles(saved, environment) {
     youtube,
     grokId: active(grok, saved.grokId),
     youtubeId: active(youtube, saved.youtubeId),
+    synthesia, ltx,
+    synthesiaId: active(synthesia, saved.synthesiaId),
+    ltxId: active(ltx, saved.ltxId),
     cloud: saved.cloud,
+    environmentId: saved.environmentId,
   };
 }
 function active(list, id) {
@@ -40,10 +52,14 @@ export function summary(accounts) {
       name,
       expiresAt,
     })),
+    synthesia: accounts.synthesia.map(({ id, name, expiresAt }) => ({ id, name, expiresAt })),
+    ltx: accounts.ltx.map(({ id, name, expiresAt }) => ({ id, name, expiresAt })),
     grokId: accounts.grokId,
     youtubeId: accounts.youtubeId,
+    synthesiaId: accounts.synthesiaId,
+    ltxId: accounts.ltxId,
     cloud: accounts.cloud
-      ? { email: accounts.cloud.email, name: accounts.cloud.name }
+      ? { email: accounts.cloud.email, name: accounts.cloud.name, photo: accounts.cloud.photo }
       : null,
   };
 }
@@ -65,7 +81,8 @@ export function add(accounts, provider, profile) {
   };
 }
 export function change(accounts, { provider, id }, remove, jobs) {
-  if (!["grok", "youtube"].includes(provider)) throw Error("Unknown provider.");
+  if (!["grok", "youtube", "synthesia", "ltx"].includes(provider))
+    throw Error("Unknown provider.");
   const list = accounts[provider];
   const profile = list.find((p) => p.id === id);
   if (!profile) throw Error("Account unavailable.");
@@ -77,7 +94,7 @@ export function change(accounts, { provider, id }, remove, jobs) {
     jobs.some(
       (j) =>
         ["Queued", "Generating", "Uploading"].includes(j.state) &&
-        (provider === "grok" ? !j.local && j.grokId === id : j.channel === id),
+        (provider === "grok" ? !j.local && j.grokId === id : provider === "youtube" ? j.channel === id : !j.local && j.providerId === id),
     )
   )
     throw Error(
@@ -92,17 +109,20 @@ export function change(accounts, { provider, id }, remove, jobs) {
 }
 export function jobAccounts(accounts, job) {
   accounts = prune(accounts);
-  const grok = accounts.grok.find((p) => p.id === job.grokId);
+  const provider = job.provider || "grok";
+  const list = accounts[provider] || [];
+  const selected = list.find((p) => p.id === (job.providerId || job.grokId));
+  const grok = provider === "grok" ? selected : undefined;
   const youtube = accounts.youtube.find((p) => p.id === job.channel);
-  if (!job.local && !grok)
+  if (!job.local && !selected)
     throw Error(
-      "Reconnect the original Grok key for " +
+      "Reconnect the original " + (provider === "grok" ? "Grok" : provider) + " key for " +
         (job.grokName || "this job") +
         ".",
     );
   if (job.channel && !youtube)
     throw Error("Reconnect the YouTube channel " + job.channelName + ".");
-  return { grok, youtube };
+  return { grok, provider: selected, youtube };
 }
 
 export function expiration(term, now = Date.now()) {
@@ -123,16 +143,25 @@ export function expiration(term, now = Date.now()) {
 export function prune(accounts, now = Date.now()) {
   const valid = (p) => p.expiresAt == null || p.expiresAt > now;
   const grok = accounts.grok.filter(valid),
-    youtube = accounts.youtube.filter(valid);
+    youtube = accounts.youtube.filter(valid),
+    synthesia = (accounts.synthesia || []).filter(valid),
+    ltx = (accounts.ltx || []).filter(valid);
   if (
     grok.length === accounts.grok.length &&
-    youtube.length === accounts.youtube.length
+    youtube.length === accounts.youtube.length &&
+    synthesia.length === (accounts.synthesia || []).length &&
+    ltx.length === (accounts.ltx || []).length
   )
     return accounts;
   return {
+    ...accounts,
     grok,
     youtube,
+    synthesia,
+    ltx,
     grokId: active(grok, accounts.grokId),
     youtubeId: active(youtube, accounts.youtubeId),
+    synthesiaId: active(synthesia, accounts.synthesiaId),
+    ltxId: active(ltx, accounts.ltxId),
   };
 }

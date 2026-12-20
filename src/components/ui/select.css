@@ -1,0 +1,79 @@
+[data-slot="select-trigger"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  gap: 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--input);
+  border-radius: 7px;
+  background: var(--secondary);
+  color: var(--secondary-foreground, var(--foreground));
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+[data-slot="select-trigger"] > span,
+[data-slot="select-item"] > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-slot="select-trigger"] > svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+[data-slot="select-trigger"]:is(:hover, [data-state="open"]) {
+  border-color: color-mix(in srgb, var(--ring) 55%, var(--input));
+}
+[data-slot="select-trigger"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-slot="select-popup"], [data-slot="menu-popup"] {
+  z-index: 80;
+  width: max-content;
+  min-width: min(var(--radix-popper-anchor-width, 160px), calc(100vw - 16px));
+  max-width: min(100vw - 16px, max(26rem, var(--radix-popper-anchor-width, 160px)));
+  max-height: min(22rem, var(--radix-popper-available-height, 70dvh));
+  padding: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid color-mix(in srgb, var(--popover-foreground) 15%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--popover) var(--glass, 100%), transparent);
+  color: var(--popover-foreground);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+[data-slot="select-item"], [data-slot="menu-item"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+[data-slot="menu-item"] :is(img, svg) { width: 16px; height: 16px; }
+[data-slot="select-item"][data-state="checked"] {
+  background: color-mix(in srgb, var(--popover-foreground) 9%, transparent);
+}
+:is([data-slot="select-item"], [data-slot="menu-item"])[data-highlighted] {
+  background: color-mix(in srgb, var(--popover-foreground) 13%, transparent);
+}
+@media (min-width: 640px) and (pointer: fine) {
+  [data-slot="select-trigger"], [data-slot="select-item"], [data-slot="menu-item"] {
+    min-height: 28px;
+  }
+}
