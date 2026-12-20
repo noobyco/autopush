@@ -41,5 +41,7 @@ mac:
         - x64
   icon: desktop/brand/logo.png
   category: public.app-category.video
-  identity: null
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
   artifactName: AutoPush-darwin-${arch}.dmg
