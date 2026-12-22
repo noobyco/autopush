@@ -16,7 +16,7 @@ import {
   session,
 } from "electron";
 import { dirname, join, resolve } from "node:path";
-import { cpus, freemem, homedir, totalmem } from "node:os";
+import { homedir } from "node:os";
 import { clipResponse } from "./clip-response.mjs";
 import {
   existsSync,
@@ -68,6 +68,7 @@ import { isFileInside, menuTemplate } from "./window.mjs";
 import { completeReset, requestReset } from "./recovery.mjs";
 import { mailConfig, sendMail, welcomeMessage } from "./mail.mjs";
 import { createEdit, createJobs, publishing } from "./jobs.mjs";
+import { modelInfo, providers, withoutGuesses } from "./models.mjs";
 import {
   createSyncTimer,
   DRAFT_SYNC_DELAY,
@@ -114,15 +115,15 @@ else {
 const IMMEDIATE_ACTIONS = new Set([
   "load",
   "workspace",
-  "stats",
-  "checkGrok",
   "checkProviders",
+  "openBilling",
   "show",
   "watch",
   "clipFullscreen",
   "saveClip",
   "sendClip",
 ]);
+const LOW_DISK_BYTES = 3 * 1024 ** 3;
 function vaultFrom(auth) {
   return typeof auth.vault === "string" && auth.vault
     ? Buffer.from(auth.vault, "base64")
@@ -386,11 +387,37 @@ async function start() {
       cloudFull: unsaved.some((job) => storage.waiting.has(job.id)),
     };
   }
-  const grokChecks = new Map();
   const providerChecks = new Map();
   const providerKey = (provider, id) => (id ? `${provider}:${id}` : "");
+  async function checkProvider(provider) {
+    const profile = accounts[provider].find(
+      (item) => item.id === accounts[provider + "Id"],
+    );
+    const id = providerKey(provider, profile?.id);
+    if (!id || providerChecks.get(id)?.pending) {
+      return;
+    }
+    providerChecks.set(id, { ...providerChecks.get(id), pending: true });
+    sendUpdate();
+    try {
+      const { details } = await inspectKey(provider, profile.key);
+      providerChecks.set(id, { authenticated: true, details });
+    } catch ({ message, rejected }) {
+      providerChecks.set(id, { error: message, rejected });
+    }
+    sendUpdate();
+  }
+  // Free bytes where videos are saved, only when a new video may not fit.
+  function lowDisk() {
+    try {
+      const { bavail, bsize } = statfsSync(folder);
+      const free = bavail * bsize;
+      return free < LOW_DISK_BYTES ? free : undefined;
+    } catch {
+      return undefined;
+    }
+  }
   const snapshot = () => ({
-    grokCheck: grokChecks.get(accounts.grokId),
     providerChecks: {
       grok: providerChecks.get(providerKey("grok", accounts.grokId)),
       synthesia: providerChecks.get(providerKey("synthesia", accounts.synthesiaId)),
@@ -408,12 +435,14 @@ async function start() {
     restored: revision,
     wiped: wipedRevision,
     ...storageSnapshot(),
+    lowDisk: lowDisk(),
     chats: state.chats,
     saved: state.saved,
     activeChat: state.activeChat,
     ...summary(accounts),
     paused: state.paused,
-    jobs: jobs.map(({ session, request, ...j }) => {
+    jobs: jobs.map((job) => {
+      const { session, request, ...j } = withoutGuesses(job);
       const download = downloadState(j);
       const channel = accounts.youtube.find((p) => p.id === j.channel);
       return {
@@ -638,6 +667,10 @@ async function start() {
             );
             j.local = true;
             rmSync(path(j) + ".image", { force: true });
+            const { provider: id } = modelInfo(j.model);
+            if (providers[id].facts.credits) {
+              void checkProvider(id);
+            }
           }
           if (j.channel) {
             j.state = "Uploading";
@@ -748,65 +781,20 @@ async function start() {
     switch (action) {
       case "load":
         return snapshot();
-      case "checkGrok": {
-        const profile = accounts.grok.find((item) => item.id === accounts.grokId);
-        if (!profile || grokChecks.get(profile.id)?.pending) return snapshot();
-        const ck = providerKey("grok", profile.id);
-        grokChecks.set(profile.id, { pending: true });
-        providerChecks.set(ck, { pending: true });
-        win.webContents.send("update", snapshot());
-        try {
-          const result = await inspectKey("grok", profile.key);
-          const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
-          grokChecks.set(profile.id, check);
-          providerChecks.set(ck, check);
-        } catch (error) {
-          const check = { error: error.message, checkedAt: Date.now() };
-          grokChecks.set(profile.id, check);
-          providerChecks.set(ck, check);
-        }
-        if (!win.isDestroyed()) win.webContents.send("update", snapshot());
-        return snapshot();
-      }
-      case "checkProviders": {
-        const targets = [
-          ["grok", accounts.grok.find((item) => item.id === accounts.grokId)],
-          ["synthesia", accounts.synthesia.find((item) => item.id === accounts.synthesiaId)],
-          ["ltx", accounts.ltx.find((item) => item.id === accounts.ltxId)],
-        ].filter(([, p]) => !!p);
-        if (!targets.length) return snapshot();
-        for (const [prov, profile] of targets) {
-          const ck = providerKey(prov, profile.id);
-          if (!providerChecks.get(ck)?.pending) {
-            providerChecks.set(ck, { ...providerChecks.get(ck), pending: true });
-            if (prov === "grok") grokChecks.set(profile.id, { ...grokChecks.get(profile.id), pending: true });
-          }
-        }
-        win.webContents.send("update", snapshot());
+      case "checkProviders":
         await Promise.all(
-          targets.map(async ([prov, profile]) => {
-            const ck = providerKey(prov, profile.id);
-            try {
-              const result = await inspectKey(prov, profile.key);
-              const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
-              providerChecks.set(ck, check);
-              if (prov === "grok") grokChecks.set(profile.id, check);
-            } catch (error) {
-              const check = { error: error.message, checkedAt: Date.now() };
-              providerChecks.set(ck, check);
-              if (prov === "grok") grokChecks.set(profile.id, check);
-            }
-          }),
+          (v?.provider ? [v.provider] : Object.keys(providers))
+            .filter((provider) => Object.hasOwn(providers, provider))
+            .map(checkProvider),
         );
-        if (!win.isDestroyed()) win.webContents.send("update", snapshot());
         return snapshot();
-      }
       case "connectEnvironment": {
         if (!envKey) throw Error("No environment key found.");
-        const result = await inspectKey("grok", envKey);
-        const check = { authenticated: true, details: result.details, checkedAt: Date.now() };
-        grokChecks.set(envId, check);
-        providerChecks.set(providerKey("grok", envId), check);
+        const { details } = await inspectKey("grok", envKey);
+        providerChecks.set(providerKey("grok", envId), {
+          authenticated: true,
+          details,
+        });
         setAccounts(
           profiles(
             {
@@ -823,12 +811,13 @@ async function start() {
         const key = v.key.trim();
         const provider = ["synthesia", "ltx"].includes(v.provider) ? v.provider : "grok";
         const inspected = await inspectKey(provider, key);
-        const name = inspected.name || provider[0].toUpperCase() + provider.slice(1);
+        const name = inspected.name || providers[provider].title;
         const profile = provider === "grok" ? grokProfile(key, name) : apiProfile(key, provider, name);
         setAccounts(add(accounts, provider, profile));
-        const check = { authenticated: true, details: inspected.details, checkedAt: Date.now() };
-        providerChecks.set(providerKey(provider, profile.id), check);
-        if (provider === "grok") grokChecks.set(profile.id, check);
+        providerChecks.set(providerKey(provider, profile.id), {
+          authenticated: true,
+          details: inspected.details,
+        });
         break;
       }
       case "switch":
@@ -892,6 +881,8 @@ async function start() {
         {
           if (v.sourceId && v.frame)
             throw Error("Cannot combine video and image.");
+          if (v.frame && !modelInfo(v.model)?.startImage)
+            throw Error("This model does not start from an image.");
           const source = jobs.find((item) => item.id === v.sourceId);
           if (source) {
             requireClip(source);
@@ -1201,31 +1192,6 @@ async function start() {
         await restoreCloud();
         await backupNow();
         return snapshot();
-      case "stats": {
-        const snap = cpus();
-        let idle = 0,
-          total = 0;
-        for (const c of snap) {
-          for (const v of Object.values(c.times)) total += v;
-          idle += c.times.idle;
-        }
-        const prev = globalThis.__apCpu;
-        globalThis.__apCpu = { idle, total };
-        const cpu =
-          prev && total > prev.total
-            ? Math.round((1 - (idle - prev.idle) / (total - prev.total)) * 100)
-            : 0;
-        const memTotal = totalmem();
-        const memUsed = memTotal - freemem();
-        let diskUsed = 0,
-          diskTotal = 0;
-        try {
-          const fs = statfsSync(folder);
-          diskTotal = fs.blocks * fs.bsize;
-          diskUsed = diskTotal - fs.bavail * fs.bsize;
-        } catch {}
-        return { cpu, memUsed, memTotal, diskUsed, diskTotal };
-      }
       case "clipFullscreen":
         return;
       case "saveClip": {
@@ -1254,6 +1220,11 @@ async function start() {
         await shell.openExternal(url);
         return;
       }
+      case "openBilling":
+        if (Object.hasOwn(providers, v?.provider)) {
+          await shell.openExternal(providers[v.provider].billing);
+        }
+        return;
       case "show":
         if (j?.local) shell.showItemInFolder(path(j));
         return;

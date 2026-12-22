@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUp, WandSparkles } from "lucide-react";
 import { Clip } from "./clip-player";
 import { isSendKey } from "./general-settings";
 import { ratioStyle, type Job } from "./video-job";
+import { models } from "../desktop/models.mjs";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -15,17 +16,19 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import "./editor-view.css";
 
-const MAX_SECONDS = 8.7;
 const RECENT_COUNT = 8;
-const editModels = [["grok-imagine-video", "Grok Imagine Video"]];
+const editModels = Object.entries(models).flatMap(([id, { name, editSeconds }]) =>
+  editSeconds ? [[id, name]] : [],
+);
 
-function lengthProblem(source: Job) {
+function lengthProblem(source: Job, model: string) {
+  const maxSeconds = models[model].editSeconds!;
   if (!source.duration) {
     return "Duration unavailable. Choose a different clip.";
   }
-  if (source.duration > MAX_SECONDS) {
+  if (source.duration > maxSeconds) {
     return (
-      "This video is too long. Choose a clip up to " + MAX_SECONDS + " seconds."
+      "This video is too long. Choose a clip up to " + maxSeconds + " seconds."
     );
   }
   return "";
@@ -103,7 +106,7 @@ export function EditorView({
 }) {
   const [model, setModel] = useState(editModels[0][0]);
   const change = useRef<HTMLTextAreaElement>(null);
-  const problem = source ? lengthProblem(source) : "";
+  const problem = source ? lengthProblem(source, model) : "";
   const ready =
     !!grok && !!source && !problem && !busy && !!instruction.trim();
   return (

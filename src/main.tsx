@@ -11,11 +11,20 @@ import grokIcon from "./assets/providers/grok.svg";
 import synthesiaIcon from "./assets/providers/synthesia.svg";
 import ltxIcon from "./assets/providers/ltx.svg";
 import {
+  defaultModel,
   ModelPicker,
   modelName,
-  grokModel,
+  modelProvider,
   type ProviderId,
 } from "./model-picker";
+import {
+  fitSettings,
+  listPrice,
+  modelInfo,
+  providers,
+} from "../desktop/models.mjs";
+import { ProviderDetails, type ProviderCheck } from "./provider-facts";
+import { usd } from "./spending";
 import { StatusPanel } from "./status-panel";
 import {
   backupNote,
@@ -43,7 +52,7 @@ import {
   type SetupStep,
 } from "./setup-flow";
 import { ErrorBoundary } from "./error-boundary";
-import { useCallback, useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
+import { useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Sparkles,
@@ -72,7 +81,6 @@ import {
   Search,
   KeyRound,
   Paperclip,
-  CircleSlash,
   Settings,
   ArrowUp,
   BookOpen,
@@ -146,7 +154,6 @@ function pickGreeting(fullName?: string): [string, string] {
   const pool = [...personal, general[0]];
   return pool[Math.floor(Math.random() * pool.length)];
 }
-const model = grokModel;
 type ChatRecord = {
   id: string;
   title?: string;
@@ -179,25 +186,7 @@ type Snapshot = {
   }[];
   hasEnvironmentKey?: boolean;
   grokId?: string;
-  grokCheck?: {
-    authenticated?: boolean;
-    pending?: boolean;
-    error?: string;
-    details?: ProviderMeta;
-    checkedAt?: number;
-  };
-  providerChecks?: Partial<
-    Record<
-      ProviderId,
-      {
-        authenticated?: boolean;
-        pending?: boolean;
-        error?: string;
-        details?: ProviderMeta;
-        checkedAt?: number;
-      }
-    >
-  >;
+  providerChecks?: Partial<Record<ProviderId, ProviderCheck>>;
   youtubeId?: string;
   cloudReady?: boolean;
   mailReady?: boolean;
@@ -207,6 +196,8 @@ type Snapshot = {
   restored?: number;
   // The revision at which the library was last removed from this computer.
   wiped?: number;
+  // Free bytes, set only when the disk is almost full.
+  lowDisk?: number;
   storage?: StorageUsage | null;
   unsaved?: number;
   cloudFull?: boolean;
@@ -219,50 +210,6 @@ type Snapshot = {
   activeChat?: string;
   cloud?: { email: string; name: string; photo?: string | null } | null;
 };
-type ProviderMeta = Record<string, string | null | undefined>;
-const providerDetailFields: [string, string][] = [
-  ["name", "Name"],
-  ["keyId", "Key / ID"],
-  ["status", "Status"],
-  ["plan", "Plan / Tier"],
-  ["credits", "Credits"],
-  ["workspace", "Workspace"],
-  ["created", "Created"],
-  ["scopes", "Permissions"],
-  ["models", "Models"],
-  ["videos", "Videos"],
-];
-function ProviderDetails({
-  details,
-}: {
-  details?: ProviderMeta;
-}) {
-  return (
-    <dl className="provider-meta" aria-label="Detected API details">
-      {providerDetailFields.map(([key, label]) => {
-        const value = details?.[key];
-        return (
-          <div className="provider-meta-row" key={key}>
-            <dt>{label}</dt>
-            <dd>
-              {value ? (
-                <span>{value}</span>
-              ) : (
-                <span
-                  className="provider-meta-na"
-                  title="N/A — not provided by this API plan"
-                  aria-label="Not available"
-                >
-                  <CircleSlash size={13} />
-                </span>
-              )}
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
-  );
-}
 declare global {
   interface Window {
     dragClip: (id: string) => void;
@@ -343,9 +290,15 @@ function load<T>(key: string, defaultValue: T): T {
     return defaultValue;
   }
 }
-// The form a chat opens with. Older drafts may lack newer fields.
+// Older drafts may lack newer fields or use values the model does not support.
+function supportedForm(values: Form): Form {
+  return fitSettings(
+    modelInfo(values.model) ? values : { ...values, model: initial.model },
+  );
+}
+// The form a chat opens with.
 function draftForm(draft?: Partial<Form>): Form {
-  return { ...initial, ...draft, auto: false };
+  return supportedForm({ ...initial, ...draft, auto: false });
 }
 function sameDraft(a?: Partial<Form>, b?: Partial<Form>) {
   return JSON.stringify(draftForm(a)) === JSON.stringify(draftForm(b));
@@ -597,20 +550,16 @@ function App() {
   const [statusOpen, setStatusOpen] = useState(
     () => localStorage.getItem("statusPanel") !== "0",
   );
-  const fetchStats = useCallback(
-    () => window.studio.call("stats").then((s: any) => s ?? null),
-    [],
-  );
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState("");
   const [rename, setRename] = useState("");
-  const [form, setForm] = useState<Form>(() => ({
-    ...initial,
-    ...(records.find((c) => c.id === activeId)?.draft ??
-      (activeId === "legacy" ? load("draft", {}) : {})),
-    auto: false,
-  }));
+  const [form, setForm] = useState<Form>(() =>
+    draftForm(
+      records.find((c) => c.id === activeId)?.draft ??
+        (activeId === "legacy" ? load("draft", {}) : {}),
+    ),
+  );
   // Timers and snapshots read this instead of the values of an older render.
   const latest = useRef({ data, records, saved, activeId, form, frame });
   latest.current = { data, records, saved, activeId, form, frame };
@@ -733,7 +682,7 @@ function App() {
       }
       setActiveId(id);
       localStorage.setItem("activeChat", id);
-      setForm({ ...initial, ...chats.get(id)?.draft, auto: false });
+      setForm(draftForm(chats.get(id)?.draft));
       setFrame(undefined);
     }
     setEditing("");
@@ -1120,15 +1069,11 @@ function App() {
     });
   const [replacing, setReplacing] = useState<{ owner: string; lost: number }>();
   const count = form.prompt.split(/\n\s*\n/).filter((s) => s.trim()).length;
-  const rateMap: Record<string, Record<string, number>> = {
-    [model]: { "480p": 0.08, "720p": 0.14, "1080p": 0.25 },
-    [model + "-lite"]: { "480p": 0.02, "720p": 0.03, "1080p": 0.14 },
-  };
-  const price = (
-    count *
-    form.duration *
-    (rateMap[form.model]?.[form.resolution] || 0)
-  ).toFixed(2);
+  const listed = listPrice(form);
+  const estimate =
+    listed === null
+      ? "cost not shared by " + providers[modelProvider(form.model)].title
+      : "≈ " + usd(count * listed) + " at list price";
   const [sourceId, setSourceId] = useState("");
   const [instruction, setInstruction] = useState("");
   const clips = data.jobs.filter((j) => j.local);
@@ -1147,8 +1092,18 @@ function App() {
     setSaved(next);
     persistWorkspace(undefined, next);
   }
-  const ratio = frame?.ratio || form.aspect_ratio;
+  const { startImage } = modelInfo(form.model)!;
+  const firstFrame = startImage ? frame : undefined;
+  const ratio = firstFrame?.ratio || form.aspect_ratio;
+  const frameProblem =
+    !startImage &&
+    modelName(form.model) +
+      " makes videos from text only. Images and videos work with Grok models.";
   async function enqueue() {
+    if (frame && frameProblem) {
+      setError(frameProblem);
+      return;
+    }
     const image = frame && {
       bytes: new Uint8Array(await frame.file.arrayBuffer()),
       type: frame.file.type,
@@ -1173,7 +1128,7 @@ function App() {
   const synthesia =
     data.synthesia.find((p) => p.id === data.synthesiaId) ?? data.synthesia[0];
   const ltx = data.ltx.find((p) => p.id === data.ltxId) ?? data.ltx[0];
-  const grokCheck = data.providerChecks?.grok ?? data.grokCheck;
+  const grokCheck = data.providerChecks?.grok;
   const synthesiaCheck = data.providerChecks?.synthesia;
   const ltxCheck = data.providerChecks?.ltx;
   const grokAuthenticated = !!grok && !!grokCheck?.authenticated;
@@ -1189,29 +1144,27 @@ function App() {
     });
     return () => { active = false; };
   }, [tab]);
-  const selectedProvider: ProviderId =
-    form.model === "synthesia-video"
-      ? "synthesia"
-      : form.model === "ltx-video"
-        ? "ltx"
-        : "grok";
-  const providerAccount =
-    selectedProvider === "grok"
-      ? grok
-      : selectedProvider === "synthesia"
-        ? synthesia
-        : ltx;
+  const providerAccounts = { grok, synthesia, ltx };
+  const selectedProvider = modelProvider(form.model);
+  const providerAccount = providerAccounts[selectedProvider];
+  const selectedCheck = data.providerChecks?.[selectedProvider];
+  useEffect(() => {
+    if (providerAccount && !selectedCheck) {
+      void window.studio
+        .call("checkProviders", { provider: selectedProvider })
+        .then(setData)
+        .catch(() => {});
+    }
+  }, [providerAccount?.id, selectedProvider, !selectedCheck]);
   const available = !!(grok || synthesia || ltx);
   useEffect(() => {
     if (providerAccount) return;
-    if (grok || synthesia || ltx)
-      update({
-        model: grok ? model : synthesia ? "synthesia-video" : "ltx-video",
-        resolution: "720p",
-        duration: 8,
-        aspect_ratio: "9:16",
-        auto: false,
-      });
+    const provider = (Object.keys(providers) as ProviderId[]).find(
+      (id) => providerAccounts[id],
+    );
+    if (provider) {
+      update(fitSettings({ ...form, model: defaultModel(provider), auto: false }));
+    }
   }, [!!providerAccount, !!grok, !!synthesia, !!ltx, activeId]);
   const channel = data.youtube.find((p) => p.id === data.youtubeId);
   const profileLabel = (
@@ -1314,7 +1267,7 @@ function App() {
     return (
       data[provider].length > 0 && (
         <section key={provider} className="connections">
-          <h3>{provider === "grok" ? "Grok" : provider === "youtube" ? "YouTube" : provider[0].toUpperCase() + provider.slice(1)}</h3>
+          <h3>{provider === "youtube" ? "YouTube" : providers[provider].title}</h3>
           {data[provider].map((item) => {
             const active =
               item.id === (provider === "grok" ? data.grokId : provider === "youtube" ? data.youtubeId : provider === "synthesia" ? data.synthesiaId : data.ltxId);
@@ -1330,7 +1283,7 @@ function App() {
                   onClick={() => {
                     setRemoving("");
                     void call("switch", current, () => {
-                      if (provider === "grok") void call("checkGrok");
+                      if (provider !== "youtube") void call("checkProviders", { provider });
                     });
                   }}
                 >
@@ -1345,7 +1298,7 @@ function App() {
                               dateStyle: "medium",
                               timeStyle: "short",
                             })
-                          : provider === "grok" ? "Expiry managed by xAI" : "No expiry"}
+                          : provider === "grok" ? "Expiry managed by xAI" : "Stays until you disconnect it"}
                     </small>
                   </span>
                   {active && <Check aria-label="Selected" />}
@@ -1846,7 +1799,7 @@ function App() {
                                 <p role="alert">{grokCheck.error}</p>
                               )}
                               {connections("grok")}
-                              <ProviderDetails details={grokCheck?.details} />
+                              <ProviderDetails provider="grok" check={grokCheck} />
                             </>
                           ) : grokForm,
                         },
@@ -1868,14 +1821,14 @@ function App() {
                               ? "Verifying…"
                               : synthesia ? "Not verified" : "Not connected",
                           canAdd: !synthesia,
-                          description: "Generate avatar videos through the Synthesia Video API.",
+                          description: "Generate avatar videos through the Synthesia Video API. Needs a Pro plan or higher and a key with the Video API (v2) scope.",
                           content: synthesia ? (
                             <>
                               {synthesiaCheck?.error && (
                                 <p role="alert">{synthesiaCheck.error}</p>
                               )}
                               {apiKeyForm("synthesia", "Synthesia")}
-                              <ProviderDetails details={synthesiaCheck?.details} />
+                              <ProviderDetails provider="synthesia" check={synthesiaCheck} />
                             </>
                           ) : apiKeyForm("synthesia", "Synthesia"),
                         },
@@ -1904,7 +1857,7 @@ function App() {
                                 <p role="alert">{ltxCheck.error}</p>
                               )}
                               {apiKeyForm("ltx", "LTX")}
-                              <ProviderDetails details={ltxCheck?.details} />
+                              <ProviderDetails provider="ltx" check={ltxCheck} />
                             </>
                           ) : apiKeyForm("ltx", "LTX"),
                         },
@@ -2114,10 +2067,11 @@ function App() {
                   }}
                   onReuse={(j) => {
                     setFrame(undefined);
-                    update({
+                    setForm(supportedForm({
+                      ...form,
                       prompt: j.prompt,
                       duration: j.duration || initial.duration,
-                      model: j.sourceId ? model : j.model || model,
+                      model: j.sourceId ? initial.model : j.model,
                       aspect_ratio:
                         j.image || j.sourceId
                           ? "9:16"
@@ -2125,7 +2079,7 @@ function App() {
                       resolution: j.resolution || initial.resolution,
                       auto: false,
                       title: "",
-                    });
+                    }));
                     go("Studio");
                   }}
                   onDelete={(j) => {
@@ -2198,13 +2152,7 @@ function App() {
                               <div className="reply">
                                 <Sparkles />
                                 <strong>
-                                  {j.sourceId
-                                      ? "Grok Imagine · Edit"
-                                      : j.model === "synthesia-video" ? "Synthesia"
-                                      : j.model === "ltx-video" ? "LTX Video"
-                                      : j.model?.endsWith("lite")
-                                        ? "Grok Imagine 1.5 Lite"
-                                        : "Grok Imagine 1.5"}
+                                  {[modelName(j.model), j.sourceId && "Edit"].filter(Boolean).join(" · ")}
                                 </strong>
                                 <Badge variant="secondary">
                                   {stateLabel(j, data.paused)}
@@ -2383,7 +2331,13 @@ function App() {
                           size="icon-sm"
                           tooltip="Attach reference image or video"
                           aria-label="Add first frame"
-                          onClick={() => fileInputRef.current?.click()}
+                          onClick={() => {
+                            if (frameProblem) {
+                              setError(frameProblem);
+                              return;
+                            }
+                            fileInputRef.current?.click();
+                          }}
                         >
                           <Paperclip />
                         </TooltipButton>
@@ -2423,13 +2377,18 @@ function App() {
                         <div className="model-actions">
                           {available ? (
                             <ModelPicker
-                              grokConnected={!!grok}
-                              synthesiaConnected={!!synthesia}
-                              ltxConnected={!!ltx}
+                              connected={{
+                                grok: !!grok,
+                                synthesia: !!synthesia,
+                                ltx: !!ltx,
+                              }}
                               accounts={() => go("Providers")}
                               value={form}
-                              frame={!!frame}
-                              update={(settings) => update(settings)}
+                              frame={!!firstFrame}
+                              update={(settings) => {
+                                setError("");
+                                update(settings);
+                              }}
                             />
                           ) : (
                             <Button
@@ -2463,7 +2422,7 @@ function App() {
                         {count > 20
                             ? "Maximum 20 prompts"
                             : count
-                              ? count + " video" + (count > 1 ? "s" : "") + " · ≈ $" + price
+                              ? count + " video" + (count > 1 ? "s" : "") + " · " + estimate
                               : sendHint}
                       </small>
                     )}
@@ -2473,27 +2432,21 @@ function App() {
             </div>
             {statusOpen && (
               <StatusPanel
-                model={form.model}
-                duration={form.duration}
-                resolution={form.resolution}
-                aspectRatio={ratio}
-                frame={!!frame}
-                autoUpload={form.auto}
-                grokConnected={!!grok}
-                grokLabel={grok ? profileLabel(grok, "grok") : undefined}
-                synthesiaConnected={!!synthesia}
-                synthesiaLabel={synthesia ? profileLabel(synthesia, "synthesia") : undefined}
-                ltxConnected={!!ltx}
-                ltxLabel={ltx ? profileLabel(ltx, "ltx") : undefined}
-                channelName={channel?.name}
+                form={form}
+                ratio={ratio}
+                fromImage={!!firstFrame}
+                account={providerAccount && profileLabel(providerAccount, selectedProvider)}
+                check={selectedCheck}
+                channel={channel?.name}
                 storage={data.storage}
                 unsaved={data.unsaved}
                 cloudFull={data.cloudFull}
-                jobs={thread}
+                lowDisk={data.lowDisk}
+                jobs={data.jobs}
+                chatJobs={thread}
+                paused={data.paused}
                 onOpenProviders={() => go("Providers")}
-                onOpenAccounts={() => go("Accounts")}
                 onOpenLibrary={() => go("Library")}
-                fetchStats={fetchStats}
               />
             )}
           </>

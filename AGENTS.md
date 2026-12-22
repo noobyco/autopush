@@ -29,6 +29,7 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | --- | --- |
 | `desktop/main.mjs` | Window, IPC actions, job queue, local state, cloud sync and sign in |
 | `desktop/preload.cjs` | The only bridge to the interface: `window.studio`, `window.appUpdates` and `window.dragClip` |
+| `desktop/models.mjs` | The only table of providers and models: lengths, ratios, resolutions, list prices and account facts. The interface reads it too |
 | `desktop/providers.mjs` | Video generation, provider key checks and YouTube upload |
 | `desktop/accounts.mjs`, `desktop/jobs.mjs` | Provider and YouTube accounts, and building jobs |
 | `desktop/api.mjs` | Backend client for sign in, recovery and Google OAuth |
@@ -45,6 +46,7 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `src/library-view.tsx`, `src/editor-view.tsx` | Library and Editor tabs, each with its own CSS file |
 | `src/video-job.tsx` | Job type, state labels and video placeholders shared by all tabs |
 | `src/status-panel.tsx`, `src/model-picker.tsx`, `src/clip-player.tsx` | Right side panel, model picker and player |
+| `src/provider-facts.tsx`, `src/spending.ts` | Account facts a provider returned, the "Not shared by" row, and what videos cost |
 | `src/storage-usage.ts` | Texts and levels for the storage bar and sign out warning |
 | `src/setup-flow.tsx` | Full window setup on a fresh install: account, provider, YouTube |
 | `src/mascot.tsx`, `src/mascot-motion.ts`, `src/mascot-body.ts`, `src/mascot-scene.ts` | Animated 3D logo: component, moves as data, solid shape, WebGL drawing |
@@ -96,6 +98,16 @@ How data moves:
 - Never put a secret in the app. It ships only the public backend URL.
 - Validate everything that comes from the interface, the cloud vault or a provider before using it.
 
+## Providers and models
+
+- A limit, price or account fact lives only in `desktop/models.mjs`, next to the docs page it was copied from. To add a model, add an entry there and a request test in `tests/models.test.mjs`.
+- Show only what a provider's API returned. For a useful fact it does not return, use `NotShared` from `src/provider-facts.tsx`. Never fill the gap with a default such as "Active".
+- `job.cost` is what the provider charged in USD, and `job.costSource` says who reported it. A list price is an estimate: label it, and never add it to a real cost.
+- Pass settings from a draft, an old job or a model switch through `fitSettings`. `createJobs` refuses values the model does not support.
+- Old jobs can use the model name `ltx-video` and carry values that were never sent. `withoutGuesses` removes those before anything shows them.
+- LTX returns the finished video in `result.video_url`. It has no account endpoint, so its key check asks for a job that does not exist: 401 means a bad key and 404 a good one.
+- Synthesia takes the length from the script and has no resolution setting. Its API reference moved to developers.synthesia.io.
+
 ## Mandatory UI Theme Rule
 
 **On every UI modification (new component, edit, refactor, or fix), verify that every touched component strictly follows the user's selected theme.**
@@ -116,6 +128,7 @@ How data moves:
 - To give the mascot a new move, add an entry to `moves` in `src/mascot-motion.ts`. Every track must end at its resting value. Its face uses only colors from the logo.
 - The numbers in `src/mascot-body.ts` were fitted to the logo artwork. After changing one, check that the front view still matches `src/assets/logo.png`.
 - Studio, Library and Editor share one sidebar, header and side panel from `src/main.tsx`. A tab fills only the area between them, so nothing around it moves when the user switches.
+- The side panel holds only what users check constantly, in four sections: Now, Next video, Spending and Storage. Keep navigation and account details out of it.
 - Put a new tab in its own file. Do not add page titles or navigation bars inside a tab.
 
 ## Mandatory dropdown style — T3 Code Select

@@ -372,8 +372,6 @@ try {
   await page.locator("#prompt").waitFor();
   const before = await page.evaluate(() => window.studio.call("load"));
   assert.equal(before.secure, true);
-  const stats = await page.evaluate(() => window.studio.call("stats"));
-  assert.ok(stats.diskTotal > 0 && stats.diskUsed > 0);
   assert.ok(before.grok.find((p) => p.name === "My key").expiresAt == null);
   assert.ok(before.youtube[0].expiresAt > Date.now());
   assert.equal(before.youtube[1].expiresAt, null);

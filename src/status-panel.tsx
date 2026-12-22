@@ -1,414 +1,271 @@
-import { useEffect, useState } from "react";
-import {
-  ChevronRight,
-  CircleCheck,
-  CircleDashed,
-  Film,
-  Monitor,
-  Plus,
-  Settings2,
-  SlidersHorizontal,
-  Upload,
-} from "lucide-react";
-import {
-  grokModel,
-  modelName,
-  modelProvider,
-  providerIcon,
-  providerTitle,
-} from "./model-picker";
+import { useId, type ReactNode } from "react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { listPrice, providers, secondsFor } from "../desktop/models.mjs";
+import { modelName, modelProvider, ProviderIcon } from "./model-picker";
+import { NotShared, type ProviderCheck } from "./provider-facts";
+import { spending, usd } from "./spending";
 import {
   cloudFullNote,
   fmtBytes,
   storageLevel,
   type StorageUsage,
 } from "./storage-usage";
+import type { Form, Job } from "./video-job";
+import "./status-panel.css";
 
-type StatusJob = {
-  id: string;
-  model: string;
-  duration: number;
-  resolution: string;
-  state: string;
-  local?: boolean;
-  created: number;
-};
+function Section({
+  title,
+  link,
+  children,
+}: {
+  title: string;
+  link?: ReactNode;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section className="status-section" aria-labelledby={id}>
+      <header>
+        <h2 id={id}>{title}</h2>
+        {link}
+      </header>
+      {children}
+    </section>
+  );
+}
 
-type SysStats = {
-  cpu: number;
-  memUsed: number;
-  memTotal: number;
-  diskUsed: number;
-  diskTotal: number;
-};
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="status-row">
+      <span>{label}</span>
+      <strong>{children}</strong>
+    </div>
+  );
+}
 
-const modelRates: Record<string, Record<string, number>> = {
-  [grokModel]: { "480p": 0.08, "720p": 0.14, "1080p": 0.25 },
-  [grokModel + "-lite"]: { "480p": 0.02, "720p": 0.03, "1080p": 0.14 },
-  "grok-imagine-video": { "480p": 0.08, "720p": 0.14, "1080p": 0.25 },
-};
+function Alert({
+  tone,
+  children,
+}: {
+  tone: "warn" | "danger";
+  children: ReactNode;
+}) {
+  return (
+    <div className="status-alert" data-tone={tone}>
+      <TriangleAlert aria-hidden="true" />
+      <div>{children}</div>
+    </div>
+  );
+}
 
-function estimateCost(j: StatusJob) {
-  const rate =
-    modelRates[j.model]?.[j.resolution] ?? modelRates[grokModel]["720p"];
-  return (j.duration || 0) * rate;
+const activeStates = ["Uploading", "Generating", "Queued"];
+
+function Now({
+  jobs,
+  others,
+  paused,
+}: {
+  jobs: Job[];
+  others: number;
+  paused: boolean;
+}) {
+  const counts = [
+    ["Uploading", "uploading"],
+    ["Generating", "generating"],
+    ["Queued", paused ? "paused" : "waiting"],
+    ["Failed", "failed"],
+  ]
+    .map(([state, label]) => ({
+      state,
+      label,
+      count: jobs.filter((job) => job.state === state).length,
+    }))
+    .filter(({ count }) => count);
+  return (
+    <>
+      {counts.map(({ state, label, count }) => (
+        <div className="status-count" key={state} data-state={state}>
+          <i aria-hidden="true" />
+          {count} {label}
+        </div>
+      ))}
+      {others > 0 && <p>{others} unfinished in other chats</p>}
+      {!counts.length && !others && <p>Nothing running</p>}
+    </>
+  );
 }
 
 export function StatusPanel({
-  model,
-  duration,
-  resolution,
-  aspectRatio,
-  frame,
-  autoUpload,
-  grokConnected,
-  grokLabel,
-  synthesiaConnected = false,
-  synthesiaLabel,
-  ltxConnected = false,
-  ltxLabel,
-  channelName,
+  form,
+  ratio,
+  fromImage,
+  account,
+  check,
+  channel,
   storage,
   unsaved = 0,
   cloudFull = false,
+  lowDisk,
   jobs,
+  chatJobs,
+  paused,
   onOpenProviders,
-  onOpenAccounts,
   onOpenLibrary,
-  fetchStats,
 }: {
-  model: string;
-  duration: number;
-  resolution: string;
-  aspectRatio: string;
-  frame: boolean;
-  autoUpload: boolean;
-  grokConnected: boolean;
-  grokLabel?: string;
-  synthesiaConnected?: boolean;
-  synthesiaLabel?: string;
-  ltxConnected?: boolean;
-  ltxLabel?: string;
-  channelName?: string;
+  form: Form;
+  ratio: string;
+  fromImage: boolean;
+  account?: string;
+  check?: ProviderCheck;
+  channel?: string;
   storage?: StorageUsage | null;
   unsaved?: number;
   cloudFull?: boolean;
-  jobs: StatusJob[];
+  lowDisk?: number;
+  jobs: Job[];
+  chatJobs: Job[];
+  paused: boolean;
   onOpenProviders: () => void;
-  onOpenAccounts: () => void;
   onOpenLibrary: () => void;
-  fetchStats: () => Promise<SysStats | null>;
 }) {
-  const [stats, setStats] = useState<SysStats | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    const poll = () => {
-      fetchStats()
-        .then((s) => {
-          if (active && s) setStats(s);
-        })
-        .catch(() => {});
-    };
-    poll();
-    const timer = window.setInterval(poll, 5000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [fetchStats]);
-
-  const activeProvider = modelProvider(model);
-  const connectedByProvider = {
-    grok: grokConnected,
-    synthesia: synthesiaConnected,
-    ltx: ltxConnected,
-  };
-  const labelByProvider = {
-    grok: grokLabel,
-    synthesia: synthesiaLabel,
-    ltx: ltxLabel,
-  };
-  const activeConnected = connectedByProvider[activeProvider];
-  const providerLabel = activeConnected
-    ? providerTitle(activeProvider)
-    : grokConnected || synthesiaConnected || ltxConnected
-      ? providerTitle(activeProvider)
-      : "No provider";
-  const accountLabel = labelByProvider[activeProvider];
-  const shortModel = modelName(model).replace("Grok Imagine Video", "Imagine Video");
-
-  // Generations / tasks summary (scoped to active chat)
-  const totalJobs = jobs.length;
-  const activeJobs = jobs.filter(
-    (j) =>
-      j.state === "Queued" ||
-      j.state === "Generating" ||
-      j.state === "Uploading",
+  const provider = modelProvider(form.model);
+  const { title, hidden } = providers[provider];
+  const hasLength = secondsFor(form.model, form.resolution).length > 0;
+  const price = listPrice(form);
+  const others = jobs.filter(
+    (job) => activeStates.includes(job.state) && !chatJobs.includes(job),
   ).length;
-  const failedJobs = jobs.filter((j) => j.state === "Failed").length;
-  const doneJobs = totalJobs - activeJobs - failedJobs;
 
-  // Selected model usage in the active chat
-  const usageJobs = jobs.filter((j) => j.model === model);
-  const totalSeconds = usageJobs.reduce((sum, j) => sum + (j.duration || 0), 0);
-  const spent = usageJobs.reduce((sum, j) => sum + estimateCost(j), 0);
-  const nextCost = estimateCost({
-    id: "",
-    model,
-    duration,
-    resolution,
-    state: "",
-    created: 0,
-  });
-  const budgetRef = 10; // Soft reference scale for the progress bar
-  const usagePct = Math.min(100, Math.round((spent / budgetRef) * 100));
-  const hasUsage = usageJobs.length > 0;
+  const chat = spending(chatJobs);
+  const total = spending(jobs).charged ?? 0;
+  const credits = check?.details?.credits;
+  const unshared = !!account && !credits && "cost" in hidden;
+  const money = [
+    chat.charged !== undefined && (
+      <Row key="chat" label="This chat">
+        {usd(chat.charged)}
+      </Row>
+    ),
+    chat.estimatedVideos > 0 && (
+      <Row
+        key="estimated"
+        label={
+          chat.estimatedVideos +
+          (chat.estimatedVideos === 1 ? " video" : " videos") +
+          " at list price"
+        }
+      >
+        ≈ {usd(chat.estimated)}
+      </Row>
+    ),
+    total > (chat.charged ?? 0) && (
+      <Row key="total" label="All chats">
+        {usd(total)}
+      </Row>
+    ),
+    account && credits && (
+      <Row key="credits" label={title}>
+        {credits}
+      </Row>
+    ),
+    unshared && (
+      <NotShared key="unshared" label="Cost" provider={provider} fact="cost" />
+    ),
+  ].filter(Boolean);
 
   const level = storage && storageLevel(storage);
   const storageText =
     storage && `${fmtBytes(storage.used)} / ${fmtBytes(storage.limit)}`;
 
-  const memPct = stats?.memTotal
-    ? Math.min(100, Math.round((stats.memUsed / stats.memTotal) * 100))
-    : 0;
-  const diskPct = stats?.diskTotal
-    ? Math.min(100, Math.round((stats.diskUsed / stats.diskTotal) * 100))
-    : 0;
-
   return (
-    <aside className="status-rail" aria-label="Provider status and model usage">
+    <aside className="status-rail" aria-label="Status">
       <div className="status-card">
-        {/* Section 1: Provider & Account Status */}
-        <div className="status-section">
-          <div className="status-row">
-            <Monitor className="status-icon" />
-            <span className="status-main">{providerLabel}</span>
-            <span
-              className="status-dot"
-              data-connected={activeConnected ? "true" : "false"}
-            />
-            <span className="sr-only">{activeConnected ? "Connected" : "Not connected"}</span>
-          </div>
-          {activeConnected && (
-            <div className="status-row muted">
-              <CircleCheck className="status-icon ok" />
-              <span className="status-main">{accountLabel || "Connected"}</span>
-            </div>
+        <Section
+          title="Now"
+          link={
+            <Button size="xs" variant="ghost" onClick={onOpenLibrary}>
+              Library
+              <ChevronRight />
+            </Button>
+          }
+        >
+          <Now jobs={chatJobs} others={others} paused={paused} />
+        </Section>
+
+        <Section title="Next video">
+          {(!account || check?.rejected) && (
+            <Alert tone={account ? "danger" : "warn"}>
+              {account
+                ? check?.error
+                : "Connect a video provider to make videos."}
+              <Button size="xs" variant="outline" onClick={onOpenProviders}>
+                {account ? "Check key" : "Connect"}
+              </Button>
+            </Alert>
           )}
-          {!activeConnected && (
-            <div className="status-row muted">
-              <CircleDashed className="status-icon" />
-              <span className="status-main">Not connected</span>
-            </div>
+          {account && (
+            <>
+              <div className="status-model">
+                <ProviderIcon provider={provider} size={14} />
+                <strong>{modelName(form.model)}</strong>
+              </div>
+              <Row label="Length">
+                {hasLength ? form.duration + " sec" : "Set by your script"}
+              </Row>
+              <Row label="Format">
+                {ratio + (fromImage ? " from image" : "")}
+                {hasLength && " · " + form.resolution}
+              </Row>
+              {price !== null && (
+                <Row label="List price">≈ {usd(price)}</Row>
+              )}
+              <Row label={title}>{account === title ? "Connected" : account}</Row>
+              <Row label="YouTube">{channel ?? "Not connected"}</Row>
+            </>
           )}
-          <button
-            type="button"
-            className="status-row status-link"
-            onClick={onOpenAccounts}
-          >
-            <Upload className="status-icon" />
-            <span className="status-main">{channelName || "Connect YouTube"}</span>
-            <ChevronRight className="status-chevron" />
-          </button>
-          <button
-            type="button"
-            className="status-row status-link muted"
-            onClick={onOpenProviders}
-          >
-            <Plus className="status-icon" />
-            <span className="status-main">Manage providers</span>
-          </button>
-        </div>
+        </Section>
 
-        {/* Section 2: Active Provider Config */}
-        {activeConnected && (
-          <div className="status-section">
-            <div className="status-row">
-              <SlidersHorizontal className="status-icon" />
-              <span className="status-main">{shortModel}</span>
-              <span className="status-meta">API</span>
-            </div>
-            <div className="status-row muted">
-              <Film className="status-icon" />
-              <span className="status-main">
-                {aspectRatio} · {duration}s · {resolution}
-              </span>
-            </div>
-            <div className="status-row muted">
-              <Settings2 className="status-icon" />
-              <span className="status-main">
-                Auto-upload: {autoUpload ? "On" : "Off"}
-                {frame ? " · Frame" : ""}
-              </span>
-            </div>
-          </div>
+        {(account || money.length > 0) && (
+          <Section title="Spending">
+            {money.length ? money : <p>No cost reported yet</p>}
+          </Section>
         )}
 
-        {/* Section 3: Generations / Tasks */}
-        {totalJobs > 0 && (
-          <button
-            type="button"
-            className="status-section status-link-block"
-            onClick={onOpenLibrary}
-          >
-            <div className="status-row spread">
-              <span className="status-label">Generations</span>
-              <span className="status-value ok">
-                {doneJobs}/{totalJobs}
-                <ChevronRight className="status-chevron" />
-              </span>
-            </div>
-            <span className="status-sub">
-              {activeJobs > 0
-                ? `${activeJobs} in progress`
-                : failedJobs > 0
-                  ? `${failedJobs} failed`
-                  : "All done"}
-            </span>
-          </button>
-        )}
-
-        {/* Section 4: Selected Model Usage Header */}
-        {hasUsage && activeConnected && (
-          <button
-            type="button"
-            className="status-section status-link-block"
-            onClick={onOpenProviders}
-          >
-            <div className="status-row spread">
-              <span className="status-row-inner">
-                <img
-                  src={providerIcon(activeProvider)}
-                  alt=""
-                  width={14}
-                  height={14}
-                  className={
-                    activeProvider === "grok"
-                      ? "status-provider-img grok-logo"
-                      : "status-provider-img"
-                  }
-                />
-                <span className="status-main">
-                  {shortModel.replace("Imagine Video ", "Grok ")}
-                </span>
-              </span>
-              <span
-                className="status-value"
-                data-tone={
-                  usagePct >= 85 ? "warn" : usagePct > 0 ? "accent" : "ok"
-                }
-              >
-                ${spent.toFixed(2)}
-                <ChevronRight className="status-chevron" />
-              </span>
-            </div>
-          </button>
-        )}
-
-        {/* Section 5: Model Usage Progress Bar */}
-        {hasUsage && (
-          <div className="status-section">
-            <div className="status-bar-row">
-              <span className="status-bar-label">Usage</span>
-              <span className="status-track" aria-hidden="true">
+        {(level || lowDisk !== undefined) && (
+          <Section title="Storage">
+            {level && storageText && (
+              <>
+                <Row label="Cloud">{storageText}</Row>
                 <span
-                  className="status-fill"
-                  data-tone={
-                    usagePct >= 90
-                      ? "danger"
-                      : usagePct >= 70
-                        ? "warn"
-                        : "normal"
-                  }
-                  style={{ width: `${usagePct}%` }}
-                />
-              </span>
-              <span className="status-bar-value">
-                {usageJobs.length} clip{usageJobs.length === 1 ? "" : "s"} ·{" "}
-                {totalSeconds}s
-              </span>
-            </div>
-            <span className="status-sub">
-              Next clip ≈ ${nextCost.toFixed(2)} est.
-            </span>
-          </div>
-        )}
-
-        {/* Section 6: Cloud Storage */}
-        {level && storageText && (
-          <div className="status-section">
-            <div className="status-bar-row">
-              <span className="status-bar-label">Storage</span>
-              <span
-                className="status-track"
-                role="meter"
-                aria-label="Cloud storage used"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(level.percent)}
-                aria-valuetext={storageText}
-              >
-                <span
-                  className="status-fill"
-                  data-tone={level.tone}
-                  style={{ width: `${level.percent}%` }}
-                />
-              </span>
-              <span className="status-bar-value">{storageText}</span>
-            </div>
-            <span className="status-sub">
-              {cloudFull ? cloudFullNote(unsaved) : `${fmtBytes(level.left)} left`}
-            </span>
-          </div>
-        )}
-
-        {/* Section 7: System Resources */}
-        {stats && (
-          <div className="status-section status-sys">
-            <div className="status-bar-row">
-              <span className="status-bar-label">CPU</span>
-              <span className="status-track" aria-hidden="true">
-                <span
-                  className="status-fill"
-                  data-tone={stats.cpu >= 90 ? "danger" : "normal"}
-                  style={{ width: `${stats.cpu}%` }}
-                />
-              </span>
-              <span className="status-bar-value">{stats.cpu}%</span>
-            </div>
-            <div className="status-bar-row">
-              <span className="status-bar-label">Memory</span>
-              <span className="status-track" aria-hidden="true">
-                <span
-                  className="status-fill"
-                  data-tone={memPct >= 90 ? "danger" : "normal"}
-                  style={{ width: `${memPct}%` }}
-                />
-              </span>
-              <span className="status-bar-value">
-                {fmtBytes(stats.memUsed)} / {fmtBytes(stats.memTotal)}
-              </span>
-            </div>
-            {stats.diskTotal > 0 && (
-              <div className="status-bar-row">
-                <span className="status-bar-label">Disk</span>
-                <span className="status-track" aria-hidden="true">
+                  className="status-track"
+                  role="meter"
+                  aria-label="Cloud storage used"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(level.percent)}
+                  aria-valuetext={storageText}
+                >
                   <span
                     className="status-fill"
-                    data-tone={diskPct >= 90 ? "danger" : "normal"}
-                    style={{ width: `${diskPct}%` }}
+                    data-tone={level.tone}
+                    style={{ width: `${level.percent}%` }}
                   />
                 </span>
-                <span
-                  className="status-bar-value"
-                  data-tone={diskPct >= 90 ? "danger" : undefined}
-                >
-                  {fmtBytes(stats.diskUsed)} / {fmtBytes(stats.diskTotal)}
-                </span>
-              </div>
+                {cloudFull ? (
+                  <Alert tone="danger">{cloudFullNote(unsaved)}</Alert>
+                ) : (
+                  <p>{fmtBytes(level.left)} left</p>
+                )}
+              </>
             )}
-          </div>
+            {lowDisk !== undefined && (
+              <Alert tone="danger">
+                This computer has only {fmtBytes(lowDisk)} free. New videos may
+                not be saved.
+              </Alert>
+            )}
+          </Section>
         )}
       </div>
     </aside>

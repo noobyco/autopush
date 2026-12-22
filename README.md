@@ -6,7 +6,7 @@ An Electron desktop studio for making Grok videos and publishing YouTube Shorts.
 
 1. Run `npm ci` and `npm start` with Node 24 or later, or launch the packaged AutoPush executable.
 2. On a new install, the setup asks for an AutoPush account, a video provider and YouTube. You can skip each step or go straight to Studio. To add Grok later, open **My settings → Providers**, paste an [xAI API key](https://console.x.ai/) and choose **Connect Grok** or launch with `XAI_API_KEY` in the environment. Generation uses paid API credits.
-3. Enter a prompt, choose a format and confirm the estimate. Start with 9:16 for Shorts. Press Enter to review your request. Shift + Enter adds a line. Play results in Studio or Library.
+3. Enter a prompt, choose a format and confirm the estimate. It uses the provider's list price. The side panel shows what xAI really charged once a Grok video is made. Synthesia and LTX do not report a cost per video. Start with 9:16 for Shorts. Press Enter to review your request. Shift + Enter adds a line. Play results in Studio or Library.
 4. Choose **Accounts → Add YouTube**, choose your channel in the browser, and approve access. Leave auto-upload off to review first.
 
 ## Switch accounts
@@ -35,7 +35,7 @@ AutoPush no longer bundles Google OAuth secrets into the desktop executable. Ins
 
 ## Batch production
 
-Separate prompts with a blank line, up to 20 per batch. Bookmark saves the prompt text. The image button attaches one JPEG or PNG up to 4 MiB as the first frame for every prompt in the batch. The image determines the aspect ratio. Choose a vertical image for Shorts. The draft remembers text and options across launches. Reattach images and re-enable auto-upload after reopening.
+Separate prompts with a blank line, up to 20 per batch. Bookmark saves the prompt text. With a Grok model, the image button attaches one JPEG or PNG up to 4 MiB as the first frame for every prompt in the batch. The image determines the aspect ratio. Choose a vertical image for Shorts. The draft remembers text and options across launches. Reattach images and re-enable auto-upload after reopening.
 
 For automatic uploads, select an audience and visibility. Leave the title empty to use each prompt's first 90 characters or use `{n}` for sequence numbers. Shared descriptions support hashtags. Each upload declares synthetic media, uses People & Blogs, and disables subscriber notifications. Scheduled times use the computer's local timezone. Videos upload as private with a future public release time. Allow time for all generations and uploads. Missed times fail instead of publishing immediately. Check processing and final visibility in YouTube Studio.
 
@@ -82,7 +82,7 @@ Prompts, job history, temporary first frames, resumable session URLs and MP4s ar
 - `npm run smoke` builds and launches an isolated Electron profile with mocked network calls. It needs a desktop display and FFmpeg with libx264 for a sample clip.
 - `npm run package` builds an unsigned host executable under `out/` containing only `api.json` (no secrets). Keep the executable with its supporting files.
 
-[Video generation](https://docs.x.ai/developers/model-capabilities/video/generation) · [Standard pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5) · [Lite pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5-lite) · [Shorts eligibility](https://support.google.com/youtube/answer/15424877) · [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Resumable uploads](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol) · [Publishing fields](https://developers.google.com/youtube/v3/docs/videos)
+[Video generation](https://docs.x.ai/developers/model-capabilities/video/generation) · [Standard pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5) · [Lite pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5-lite) · [LTX pricing](https://docs.ltx.io/pricing) · [Shorts eligibility](https://support.google.com/youtube/answer/15424877) · [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Resumable uploads](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol) · [Publishing fields](https://developers.google.com/youtube/v3/docs/videos)
 
 ## Desktop updates
 

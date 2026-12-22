@@ -8,6 +8,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
+    "allowJs": true,
     "paths": { "@/*": ["./src/*"] },
     "types": ["vite/client", "node"]
   },

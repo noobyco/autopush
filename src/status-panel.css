@@ -1,0 +1,123 @@
+.status-section {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px 12px;
+}
+.status-section + .status-section {
+  border-top: 1px solid var(--border);
+}
+.status-section > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+.status-section h2 {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.status-section > header button[data-slot] {
+  height: 24px;
+  min-height: 24px;
+  margin-right: -8px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.status-section p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.status-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.status-row > span {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.status-row > strong {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.status-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.status-model strong {
+  font-weight: 500;
+}
+.status-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.status-count i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+.status-count:is([data-state="Generating"], [data-state="Uploading"]) i {
+  background: var(--success);
+}
+.status-count[data-state="Failed"] i {
+  background: var(--destructive);
+}
+.status-alert {
+  --tone: var(--warning);
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--tone) 50%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--foreground);
+}
+.status-alert[data-tone="danger"] {
+  --tone: var(--destructive);
+}
+.status-alert > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: color-mix(in srgb, var(--tone) 60%, var(--foreground));
+}
+.status-alert > div {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.status-alert button[data-slot] {
+  color: var(--foreground);
+}
+.status-track {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 14%, transparent);
+  overflow: hidden;
+}
+.status-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--foreground);
+  transition: width 220ms ease;
+}
+.status-fill[data-tone="warn"] {
+  background: var(--warning);
+}
+.status-fill[data-tone="danger"] {
+  background: var(--destructive);
+}

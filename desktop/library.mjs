@@ -1,4 +1,4 @@
-import { MODEL_PROVIDERS } from "./providers.mjs";
+import { modelInfo, providers } from "./models.mjs";
 
 // Checks a library read from the cloud vault or from studio.json. Fields that
 // are unknown or badly typed are left out, so the rest of the app and the
@@ -39,7 +39,7 @@ const jobId = (value) => (validJobId(value) ? value.toLowerCase() : undefined);
 // ratio and resolution are checked by their form, because a video made by a
 // newer version on another computer must keep a value unknown to this one.
 const VIDEO_VALUES = {
-  model: oneOf(...Object.keys(MODEL_PROVIDERS)),
+  model: passing((value) => isText(value) && !!modelInfo(value)),
   duration: between(0, 3600),
   aspect_ratio: matching(/^\d{1,5}:\d{1,5}$/),
   resolution: matching(/^\d{1,5}(p|k|x\d{1,5})$/i),
@@ -64,7 +64,7 @@ const JOB_FIELDS = {
   id: jobId,
   created: between(0, MAX_DATE),
   state: oneOf(...ACTIVE_STATES, "Ready", "Uploaded", "Failed", "Cancelled"),
-  provider: oneOf(...new Set(Object.values(MODEL_PROVIDERS))),
+  provider: oneOf(...Object.keys(providers)),
   providerId: id(),
   grokId: id(),
   grokName: text(200),
@@ -77,6 +77,8 @@ const JOB_FIELDS = {
   kids: flag,
   video: matching(/^[\w-]{1,64}$/),
   error: text(1000),
+  cost: between(0, 1e6),
+  costSource: oneOf(...Object.keys(providers)),
 };
 
 // These resume work that was paid for or started, so only this computer's own

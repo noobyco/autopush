@@ -1,11 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import { DotField } from "./dot-field";
-import { grokModel } from "./model-picker";
+import { defaultModel } from "./model-picker";
 
 export const initial = {
-  plan: "Free",
   prompt: "",
-  model: grokModel,
+  model: defaultModel("grok"),
   duration: 8,
   aspect_ratio: "9:16",
   resolution: "720p",
@@ -18,7 +17,13 @@ export const initial = {
   interval: 60,
 };
 export type Form = typeof initial;
-export type Job = Omit<Form, "kids"> & {
+export type Job = Omit<Form, "kids" | "duration" | "resolution"> & {
+  // Missing when the provider sets them and does not report them.
+  duration?: number;
+  resolution?: string;
+  // What the provider charged in USD, and who reported it.
+  cost?: number;
+  costSource?: string;
   sourceId?: string;
   image?: string;
   id: string;
