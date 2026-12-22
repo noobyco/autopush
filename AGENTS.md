@@ -43,6 +43,8 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `src/video-job.tsx` | Job type, state labels and video placeholders shared by all tabs |
 | `src/status-panel.tsx`, `src/model-picker.tsx`, `src/clip-player.tsx` | Right side panel, model picker and player |
 | `src/storage-usage.ts` | Texts and levels for the storage bar and sign out warning |
+| `src/setup-flow.tsx` | Full window setup on a fresh install: account, provider, YouTube |
+| `src/mascot.tsx`, `src/mascot-motion.ts`, `src/mascot-scene.ts` | Animated logo: component, moves as data, WebGL drawing |
 | `src/dot-field.tsx` | Dot animation for videos that are generating or downloading |
 | `src/preferences.tsx`, `src/general-settings.tsx`, `src/connection-settings.tsx` | Settings pages |
 | `src/app-updates.tsx` | Update badge, popover and About page |
@@ -101,6 +103,8 @@ How data moves:
 
 ## Tab layout
 
+- The setup flow shows only while `onboarded` is missing in localStorage and the app is unused. `setupStep` remembers the step after a restart. Tests that open a fresh profile must choose **Skip to Studio** first.
+- To give the mascot a new move, add an entry to `moves` in `src/mascot-motion.ts`. Every track must end at its resting value. Its face uses only colors from the logo.
 - Studio, Library and Editor share one sidebar, header and side panel from `src/main.tsx`. A tab fills only the area between them, so nothing around it moves when the user switches.
 - Put a new tab in its own file. Do not add page titles or navigation bars inside a tab.
 
