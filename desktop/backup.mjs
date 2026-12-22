@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import {
   clipKey,
   clipPrefix,
@@ -82,7 +83,7 @@ function snapshotVault(accounts, state) {
   };
 }
 
-function mergeChats(...lists) {
+export function mergeChats(...lists) {
   const map = new Map();
   for (const list of lists) {
     for (const chat of list || []) {
@@ -95,33 +96,103 @@ function mergeChats(...lists) {
   return [...map.values()];
 }
 
-function mergeSaved(local = [], remote = []) {
+export function mergeSaved(local = [], remote = []) {
   return [
     ...new Set([...local, ...remote].filter((p) => typeof p === "string")),
   ].slice(0, 100);
 }
 
-function openClip(bytes, secret, job) {
+function openClip(bytes, secret, jobId) {
   if (!isEncryptedClip(bytes)) {
     // Backups made before videos were encrypted.
     return bytes;
   }
   try {
-    return decryptClip(bytes, secret, job.id);
+    return decryptClip(bytes, secret, jobId);
   } catch {
     // One unreadable video must not block restoring the rest of the library.
-    console.warn("Could not decrypt backed-up video " + job.id);
+    console.warn("Could not decrypt backed-up video " + jobId);
     return null;
   }
 }
 
-async function attachClips(store, email, jobs, clipPath, writeClip, secret) {
-  const next = mergeJobs([], jobs);
+// Download and decrypt one video. Returns null if the cloud has no usable copy.
+export async function fetchClip(store, cloud, jobId, listedId) {
+  const bytes =
+    (await store.get(clipKey(cloud.email, jobId))) ||
+    (listedId ? await store.get(listedId) : null);
+  return bytes ? openClip(bytes, clipSecret(cloud), jobId) : null;
+}
+
+// The library as it was when a restore began. Jobs are edited in place, so they
+// are kept as text.
+function captureLibrary(state) {
+  return {
+    chats: [...(state.chats || [])],
+    jobs: new Map(state.jobs.map((job) => [job.id, JSON.stringify(job)])),
+  };
+}
+
+function sameChat(a, b) {
+  const content = (chat) =>
+    JSON.parse(JSON.stringify({ ...chat, updated: undefined }));
+  return isDeepStrictEqual(content(a), content(b));
+}
+
+// Renaming or archiving keeps `updated`, and opening a chat changes only
+// `updated`, so compare the content to find what was edited during the restore.
+function mergeLiveChats(chats, remote, before) {
+  const started = new Map(before.chats.map((chat) => [chat?.id, chat]));
+  const untouched = [];
+  const edited = [];
+  for (const chat of chats || []) {
+    if (!chat?.id) {
+      continue;
+    }
+    const previous = started.get(chat.id);
+    if (previous && sameChat(chat, previous)) {
+      untouched.push(previous);
+    } else {
+      edited.push(chat);
+    }
+  }
+  return mergeChats(untouched, remote, edited);
+}
+
+// The vault copy has no request or upload session and can be older than this
+// computer, so it must not replace work that is unfinished or further along.
+function keepsLocalJob(local, remote, before) {
+  const active = (job) =>
+    ["Queued", "Generating", "Uploading"].includes(job.state);
+  const ahead = (a, b) => (a.local && !b.local) || (a.video && !b.video);
+  if (
+    ["Generating", "Uploading"].includes(local.state) ||
+    before.jobs.get(local.id) !== JSON.stringify(local)
+  ) {
+    return true;
+  }
+  if (ahead(remote, local)) {
+    return false;
+  }
+  return !!ahead(local, remote) || active(local) || active(remote);
+}
+
+function mergeLiveJobs(jobs, remote, listed, before) {
+  const live = new Map(jobs.map((job) => [job.id, job]));
+  const deleted = (id) => before.jobs.has(id) && !live.has(id);
+  const next = mergeJobs(
+    jobs,
+    remote.filter((job) => {
+      const local = live.get(job.id);
+      return local
+        ? !keepsLocalJob(local, job, before)
+        : !deleted(job.id);
+    }),
+  );
   const known = new Set(next.map((job) => job.id));
-  const listed = store.files ? await store.files(clipPrefix(email)) : [];
   for (const file of listed) {
     const id = jobIdFromClip(file);
-    if (!id || known.has(id)) continue;
+    if (!id || known.has(id) || deleted(id)) continue;
     known.add(id);
     next.push({
       id,
@@ -134,22 +205,7 @@ async function attachClips(store, email, jobs, clipPath, writeClip, secret) {
       chatId: id,
     });
   }
-  for (const job of next) {
-    if (!job.local) continue;
-    const file = clipPath(job);
-    if (existsSync(file)) continue;
-    const listedId = listed.find(
-      (item) => jobIdFromClip(item) === job.id,
-    )?.customId;
-    const bytes =
-      (await store.get(clipKey(email, job.id))) ||
-      (listedId ? await store.get(listedId) : null);
-    const clip = bytes && openClip(bytes, secret, job);
-    if (clip) {
-      writeClip(job, clip);
-    }
-  }
-  return { jobs: next };
+  return next;
 }
 
 async function finishRestore(
@@ -158,10 +214,12 @@ async function finishRestore(
   cloud,
   accounts,
   state,
-  clipPath,
-  writeClip,
+  before,
+  keepActiveChat = false,
 ) {
   await saveWrap(store, cloud.email, Buffer.from(cloud.dek, "base64"));
+  const listed = store.files ? await store.files(clipPrefix(cloud.email)) : [];
+  // No awaits below: the live state must not change while it is merged.
   const secret =
     clipSecret(data) ||
     (accounts.cloud?.email === cloud.email ? clipSecret(accounts.cloud) : null);
@@ -174,30 +232,44 @@ async function finishRestore(
       ...(secret ? { clipSecret: secret.toString("base64") } : {}),
     },
   });
-  const attached = await attachClips(
-    store,
-    cloud.email,
-    mergeJobs(state.jobs, data.jobs || []),
-    clipPath,
-    writeClip,
-    secret,
-  );
+  const jobs = mergeLiveJobs(state.jobs, data.jobs || [], listed, before);
   const clipChats =
     (data.chats || []).length || (state.chats || []).length
       ? []
-      : attached.jobs
+      : jobs
           .filter((job) => job.local)
           .map((job) => ({
             id: job.chatId || job.id,
             title: (job.prompt || job.title || "Restored video").slice(0, 80),
             updated: job.created || Date.now(),
           }));
+  const localActive =
+    (state.activeChat && state.activeChat !== "legacy") ||
+    (state.chats || []).some((chat) => chat?.id === "legacy")
+      ? state.activeChat || "legacy"
+      : null;
+  const clips = new Map();
+  for (const file of listed) {
+    const id = jobIdFromClip(file);
+    if (id && !clips.has(id)) {
+      clips.set(id, file.customId);
+    }
+  }
   return {
     accounts: restored,
-    chats: mergeChats(clipChats, state.chats, data.chats),
+    chats: mergeChats(
+      clipChats,
+      mergeLiveChats(state.chats, data.chats, before),
+    ),
     saved: mergeSaved(state.saved, data.saved),
-    activeChat: data.activeChat || state.activeChat || "legacy",
-    jobs: attached.jobs,
+    activeChat:
+      (keepActiveChat && localActive) ||
+      data.activeChat ||
+      state.activeChat ||
+      "legacy",
+    jobs,
+    // Stored file IDs by job ID, for fetchClip.
+    clips,
   };
 }
 
@@ -273,12 +345,12 @@ export async function pullBackup(
   name,
   accounts,
   state,
-  clipPath,
-  writeClip,
   token = "",
+  vault = null,
 ) {
   const address = normalizeEmail(email);
-  const blob = await store.get(vaultKey(address));
+  const before = captureLibrary(state);
+  const blob = vault || (await store.get(vaultKey(address)));
   if (!blob)
     throw Error(
       "No AutoPush backup found for that email. Create an AutoPush account first.",
@@ -296,24 +368,16 @@ export async function pullBackup(
     ),
     accounts,
     state,
-    clipPath,
-    writeClip,
+    before,
   );
 }
 
-export async function pullSession(store, accounts, state, clipPath, writeClip) {
+export async function pullSession(store, accounts, state) {
   const session = sessionFrom(accounts.cloud);
   if (!store.ready || !session) return null;
+  const before = captureLibrary(state);
   const blob = await store.get(vaultKey(session.email));
-  let data = {
-    name: session.name,
-    chats: state.chats || [],
-    saved: state.saved || [],
-    activeChat: state.activeChat || "legacy",
-    accounts: { grok: [], youtube: [] },
-    jobs: state.jobs || [],
-  };
-  if (blob) data = unpackVaultWithKey(blob, session.key).data;
+  const data = blob ? unpackVaultWithKey(blob, session.key).data : {};
   return finishRestore(
     store,
     data,
@@ -326,8 +390,8 @@ export async function pullSession(store, accounts, state, clipPath, writeClip) {
     ),
     accounts,
     state,
-    clipPath,
-    writeClip,
+    before,
+    true,
   );
 }
 

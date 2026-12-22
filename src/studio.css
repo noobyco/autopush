@@ -1060,6 +1060,7 @@ html[data-motion="reduced"] .icon-nav .icon-tab[data-slot="button"] {
 }
 .account-chip .who small {
   display: block;
+  white-space: normal;
 }
 .avatar {
   display: grid;
@@ -1544,6 +1545,13 @@ button.frame-thumb {
 }
 .render-preview svg {
   width: 16px;
+}
+.reels .render-preview {
+  margin-inline: auto;
+}
+.clip-missing {
+  padding: 16px;
+  color: var(--muted-foreground);
 }
 .video-editor {
   max-width: 960px;

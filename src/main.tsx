@@ -207,6 +207,7 @@ type Job = Omit<Form, "kids"> & {
   id: string;
   state: string;
   local?: boolean;
+  download?: "pending" | "failed";
   video?: string;
   created: number;
   error?: string;
@@ -272,6 +273,8 @@ type Snapshot = {
   mailReady?: boolean;
   syncing?: boolean;
   syncError?: string;
+  restoring?: boolean;
+  restored?: number;
   chats?: ChatRecord[];
   saved?: string[];
   activeChat?: string;
@@ -385,6 +388,43 @@ function load<T>(key: string, defaultValue: T): T {
   } catch {
     return defaultValue;
   }
+}
+// The form a chat opens with. Older drafts may lack newer fields.
+function draftForm(draft?: Partial<Form>): Form {
+  return { ...initial, ...draft, auto: false };
+}
+function sameDraft(a?: Partial<Form>, b?: Partial<Form>) {
+  return JSON.stringify(draftForm(a)) === JSON.stringify(draftForm(b));
+}
+function RenderPreview({ job, children }: { job: Job; children: ReactNode }) {
+  const ratio = (job.aspect_ratio || "9:16").replace(":", " / ");
+  return (
+    <div
+      className="render-preview"
+      role="status"
+      style={{
+        width: "min(100%, 370px, calc(38dvh * " + ratio + "))",
+        aspectRatio: ratio,
+      }}
+    >
+      <Skeleton className="render-glow motion-reduce:animate-none" />
+      <span>
+        <Sparkles />
+        {children}
+      </span>
+    </div>
+  );
+}
+// Stands in for the player while a backed-up video is not on this computer.
+function ClipDownload({ job }: { job: Job }) {
+  if (job.download === "failed") {
+    return (
+      <p className="clip-missing">
+        This video could not be downloaded. Use Restore from cloud to try again.
+      </p>
+    );
+  }
+  return <RenderPreview job={job}>Downloading video…</RenderPreview>;
 }
 function SecretField({
   id,
@@ -586,12 +626,14 @@ function App() {
     [removing, setRemoving] = useState(""),
     [term, setTerm] = useState("never"),
     [connecting, setConnecting] = useState(false),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [pending, setPending] = useState("");
   type Chat = ChatRecord;
   const [activeId, setActiveId] = useState(
     () => localStorage.getItem("activeChat") || "legacy",
   );
   const [records, setRecords] = useState<Chat[]>(() => load("chatRecords", []));
+  const [saved, setSaved] = useState<string[]>(() => load("saved", []));
   const [password, setPassword] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
   const [resetCode, setResetCode] = useState("");
@@ -645,6 +687,68 @@ function App() {
       (activeId === "legacy" ? load("draft", {}) : {})),
     auto: false,
   }));
+  // Timers and snapshots read this instead of the values of an older render.
+  const latest = useRef({ data, records, saved, activeId, form, frame });
+  latest.current = { data, records, saved, activeId, form, frame };
+  // Last library revision taken from the main process, -1 until the first load.
+  const adopted = useRef(-1);
+  function adopt(state: Snapshot, first = false) {
+    const { records, activeId, form, frame } = latest.current;
+    const incoming =
+      first && !state.chats?.length
+        ? load<Chat[]>("chatRecords", [])
+        : state.chats || [];
+    const prompts =
+      first && !state.saved?.length
+        ? load<string[]>("saved", [])
+        : state.saved || [];
+    const signedOut = !first && !state.cloud && !incoming.length;
+    // Chats saved too late to be part of this snapshot.
+    const late = signedOut
+      ? []
+      : records.filter(
+          (c) =>
+            c.updated > (incoming.find((r) => r.id === c.id)?.updated || 0),
+        );
+    const chats = [
+      ...incoming.filter((c) => !late.some((r) => r.id === c.id)),
+      ...late,
+    ];
+    const unsaved =
+      !signedOut &&
+      !sameDraft(form, records.find((c) => c.id === activeId)?.draft);
+    // Never move the user to another chat in the middle of a prompt.
+    const active =
+      !signedOut && (unsaved || frame || late.length)
+        ? activeId
+        : state.activeChat ||
+          (first && localStorage.getItem("activeChat")) ||
+          "legacy";
+    const nextForm = unsaved
+      ? form
+      : draftForm(chats.find((c) => c.id === active)?.draft);
+    adopted.current = state.restored ?? 0;
+    Object.assign(latest.current, {
+      records: chats,
+      saved: prompts,
+      activeId: active,
+      form: nextForm,
+    });
+    setRecords(chats);
+    setSaved(prompts);
+    setActiveId(active);
+    setForm(nextForm);
+    if (signedOut) {
+      setFrame(undefined);
+      localStorage.removeItem("draft");
+    }
+    localStorage.setItem("chatRecords", JSON.stringify(chats));
+    localStorage.setItem("saved", JSON.stringify(prompts));
+    localStorage.setItem("activeChat", active);
+    if (first || late.length) {
+      persistWorkspace();
+    }
+  }
   const groups = new Map<string, Job[]>();
   for (const j of data.jobs) {
     const id = j.chatId || "legacy";
@@ -666,9 +770,9 @@ function App() {
     );
   }
   function persistWorkspace(
-    next: Chat[],
-    nextSaved = saved,
-    nextActive = activeId,
+    next = latest.current.records,
+    nextSaved = latest.current.saved,
+    nextActive = latest.current.activeId,
   ) {
     localStorage.setItem("chatRecords", JSON.stringify(next));
     localStorage.setItem("saved", JSON.stringify(nextSaved));
@@ -677,26 +781,29 @@ function App() {
       chats: next,
       saved: nextSaved,
       activeChat: nextActive,
+      restored: adopted.current,
     });
   }
   function saveChat(id: string, patch: Partial<Chat>) {
-    setRecords((prev) => {
-      const current = prev.find((r) => r.id === id) ||
-        chats.get(id) || { id, updated: Date.now() };
-      const next = [
-        ...prev.filter((r) => r.id !== id),
-        { ...current, ...patch },
-      ];
-      persistWorkspace(next);
-      return next;
-    });
+    const prev = latest.current.records;
+    const current = prev.find((r) => r.id === id) ||
+      chats.get(id) || { id, updated: Date.now() };
+    const next = [
+      ...prev.filter((r) => r.id !== id),
+      { ...current, ...patch },
+    ];
+    latest.current.records = next;
+    setRecords(next);
+    persistWorkspace(next);
   }
   function selectChat(id: string) {
     if (id !== activeId) {
-      saveChat(activeId, {
-        draft: { ...form, auto: false },
-        updated: Date.now(),
-      });
+      if (!sameDraft(form, chats.get(activeId)?.draft)) {
+        saveChat(activeId, {
+          draft: { ...form, auto: false },
+          updated: Date.now(),
+        });
+      }
       setActiveId(id);
       localStorage.setItem("activeChat", id);
       setForm({ ...initial, ...chats.get(id)?.draft, auto: false });
@@ -735,6 +842,14 @@ function App() {
   function closeSidebar() {
     setPanel(false);
   }
+  const downloading = data.jobs.filter((j) => j.download === "pending").length;
+  const cloudStatus = data.restoring
+    ? "Restoring library…"
+    : downloading
+      ? "Downloading videos… (" + downloading + " left)"
+      : data.syncing
+        ? "Saving to cloud…"
+        : "";
   const navTabs = (
     <nav className="icon-nav" aria-label="Workspace views">
       {[
@@ -915,11 +1030,8 @@ function App() {
             <span className="who">
               <strong>{data.cloud?.name || "Sign in"}</strong>
               <small>
-                {data.syncing
-                  ? "Saving to cloud…"
-                  : data.cloud
-                    ? "Cloud backup"
-                    : "Save your library"}
+                {cloudStatus ||
+                  (data.cloud ? "Cloud backup" : "Save your library")}
               </small>
             </span>
             <ChevronUp />
@@ -933,7 +1045,6 @@ function App() {
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [tab, thread.at(-1)?.id, thread.at(-1)?.state]);
-  const [saved, setSaved] = useState<string[]>(() => load("saved", []));
   const [limit, setLimit] = useState(30);
   const [query, setQuery] = useState(""),
     [selected, setSelected] = useState<Job>();
@@ -965,18 +1076,7 @@ function App() {
     const off = window.studio.subscribe(setData);
     window.studio.call("load").then((state) => {
       setData(state);
-      const chats = state.chats?.length ? state.chats : load("chatRecords", []);
-      const prompts = state.saved?.length ? state.saved : load("saved", []);
-      const active =
-        state.activeChat || localStorage.getItem("activeChat") || "legacy";
-      setRecords(chats);
-      setSaved(prompts);
-      setActiveId(active);
-      void window.studio.call("workspace", {
-        chats,
-        saved: prompts,
-        activeChat: active,
-      });
+      adopt(state, true);
       if (!localStorage.getItem("onboarded")) {
         localStorage.setItem("onboarded", "1");
         if (
@@ -1008,30 +1108,30 @@ function App() {
     [activeId, data.cloud?.name, cloudId],
   );
   useEffect(() => {
-    if (!cloudId) return;
-    setRecords(data.chats || []);
-    setSaved(data.saved || []);
-    if (data.activeChat) {
-      setActiveId(data.activeChat);
-      localStorage.setItem("activeChat", data.activeChat);
+    if (adopted.current >= 0 && (data.restored ?? 0) !== adopted.current) {
+      adopt(data);
     }
-    if (data.chats)
-      localStorage.setItem("chatRecords", JSON.stringify(data.chats));
-    if (data.saved) localStorage.setItem("saved", JSON.stringify(data.saved));
-  }, [cloudId, data.jobs.length, data.chats?.length, data.saved?.length]);
+  }, [data.restored]);
   useEffect(() => {
-    const id = setTimeout(
-      () =>
+    const id = setTimeout(() => {
+      const { data, records, activeId, form } = latest.current;
+      if (adopted.current < 0) {
+        return;
+      }
+      if (!sameDraft(form, records.find((c) => c.id === activeId)?.draft)) {
         saveChat(activeId, {
           draft: { ...form, auto: false },
           updated: Date.now(),
-        }),
-      250,
-    );
+        });
+      } else if (data.activeChat !== activeId) {
+        persistWorkspace();
+      }
+    }, 250);
     return () => clearTimeout(id);
-  }, [activeId, form]);
+  }, [activeId, form, records]);
   async function call(action: string, value?: unknown, done?: () => void) {
     setBusy(true);
+    setPending(action);
     if (action === "connect") setConnecting(true);
     setError("");
     try {
@@ -1039,27 +1139,17 @@ function App() {
       if (next) setData(next);
       if (
         next &&
-        (action === "login" ||
-          action === "register" ||
-          action === "sync" ||
-          action === "logout")
+        (action === "login" || action === "register" || action === "logout")
       ) {
-        if (action !== "sync") {
-          setSourceId("");
-          setInstruction("");
-        }
-        setRecords(next.chats || []);
-        setSaved(next.saved || []);
-        setActiveId(next.activeChat || "legacy");
-        localStorage.setItem("chatRecords", JSON.stringify(next.chats || []));
-        localStorage.setItem("saved", JSON.stringify(next.saved || []));
-        localStorage.setItem("activeChat", next.activeChat || "legacy");
+        setSourceId("");
+        setInstruction("");
       }
       done?.();
     } catch (e) {
       setError(String(e).split("Error: ").pop()!);
     } finally {
       setBusy(false);
+      setPending("");
       if (action === "connect") setConnecting(false);
     }
   }
@@ -1086,7 +1176,7 @@ function App() {
   const library = tab === "Library";
   const results = data.jobs.filter(
     (j) =>
-      j.local &&
+      (j.local || j.download) &&
       [j.prompt, j.state, j.title]
         .join(" ")
         .toLowerCase()
@@ -1098,7 +1188,7 @@ function App() {
       ? saved.filter((item) => item !== p)
       : [p, ...saved];
     setSaved(next);
-    persistWorkspace(records, next);
+    persistWorkspace(undefined, next);
   }
   const ratio = frame?.ratio || form.aspect_ratio;
   async function enqueue() {
@@ -1824,7 +1914,7 @@ function App() {
                                   ? "Grok Imagine · Edit"
                                   : j.model === "synthesia-video" ? "Synthesia"
                                   : j.model === "ltx-video" ? "LTX Video"
-                                  : j.model.endsWith("lite")
+                                  : j.model?.endsWith("lite")
                                     ? "Grok Imagine 1.5 Lite"
                                     : "Grok Imagine 1.5"}
                             </strong>
@@ -1837,35 +1927,20 @@ function App() {
                             </Badge>
                           </div>
                           {!j.local &&
+                            !j.download &&
                             ["Generating", "Queued"].includes(j.state) && (
-                              <div
-                                className="render-preview"
-                                role="status"
-                                style={{
-                                  width:
-                                    "min(100%, 370px, calc(38dvh * " +
-                                    j.aspect_ratio.replace(":", " / ") +
-                                    "))",
-                                  aspectRatio: j.aspect_ratio.replace(
-                                    ":",
-                                    " / ",
-                                  ),
-                                }}
-                              >
-                                <Skeleton className="render-glow motion-reduce:animate-none" />
-                                <span>
-                                  <Sparkles />
-                                  {j.state === "Queued"
-                                    ? data.paused
-                                      ? "Generation paused"
-                                      : "Waiting to start"
-                                    : j.sourceId
-                                      ? "Editing video…"
-                                      : "Generating video…"}
-                                </span>
-                              </div>
+                              <RenderPreview job={j}>
+                                {j.state === "Queued"
+                                  ? data.paused
+                                    ? "Generation paused"
+                                    : "Waiting to start"
+                                  : j.sourceId
+                                    ? "Editing video…"
+                                    : "Generating video…"}
+                              </RenderPreview>
                             )}
                           {j.local && <Clip job={j} />}
+                          {j.download && <ClipDownload job={j} />}
                           {j.error && <p className="error">{j.error}</p>}
                           <div className="actions wrap">
                             {j.local && (
@@ -1896,6 +1971,7 @@ function App() {
                               </Button>
                             )}
                             {!j.local &&
+                              !j.download &&
                               j.state === "Failed" &&
                               (j.resuming ? (
                                 <Button
@@ -1924,6 +2000,7 @@ function App() {
                                 </Button>
                               ))}
                             {!j.local &&
+                              !j.download &&
                               ["Cancelled", "Failed"].includes(j.state) && (
                                 <Button
                                   variant="ghost"
@@ -2292,12 +2369,18 @@ function App() {
                     {query ? <Search /> : <Library />}
                   </EmptyMedia>
                   <EmptyTitle>
-                    {query ? "No matches" : "No videos yet"}
+                    {query
+                      ? "No matches"
+                      : data.restoring
+                        ? "Restoring your library…"
+                        : "No videos yet"}
                   </EmptyTitle>
                   <EmptyDescription>
                     {query
                       ? "Try another search."
-                      : "Start with a prompt in Studio."}
+                      : data.restoring
+                        ? "Your videos will appear here in a moment."
+                        : "Start with a prompt in Studio."}
                   </EmptyDescription>
                 </EmptyHeader>
                 {query ? (
@@ -2315,7 +2398,7 @@ function App() {
             <div className="reels">
               {results.slice(0, limit).map((j) => (
                 <article key={j.id}>
-                  <Clip job={j} />
+                  {j.download ? <ClipDownload job={j} /> : <Clip job={j} />}
                   <div className="details">
                     <div className="row">
                       <h2>
@@ -2336,8 +2419,14 @@ function App() {
                       <p>{j.description}</p>
                     )}
                     <small>
-                      {videoTime(j.created)} · {j.aspect_ratio}{" "}
-                      · {j.duration}s · {j.resolution}{" "}
+                      {[
+                        videoTime(j.created),
+                        j.aspect_ratio,
+                        j.duration && j.duration + "s",
+                        j.resolution,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}{" "}
                       {j.grokName && " · " + j.grokName}
                       {j.channelName &&
                         " · " + j.channelName + " · " + j.visibility}{" "}
@@ -2394,7 +2483,7 @@ function App() {
                             Upload
                           </Button>
                         )}
-                      {j.state === "Failed" && (j.resuming || j.local) && (
+                      {j.state === "Failed" && !j.download && (j.resuming || j.local) && (
                         <Button
                           variant="outline"
                           onClick={() => call("retry", { id: j.id })}
@@ -2418,11 +2507,13 @@ function App() {
                           setFrame(undefined);
                           update({
                             prompt: j.prompt,
-                            duration: j.duration,
-                            model: j.sourceId ? model : j.model,
+                            duration: j.duration || initial.duration,
+                            model: j.sourceId ? model : j.model || model,
                             aspect_ratio:
-                              j.image || j.sourceId ? "9:16" : j.aspect_ratio,
-                            resolution: j.resolution,
+                              j.image || j.sourceId
+                                ? "9:16"
+                                : j.aspect_ratio || "9:16",
+                            resolution: j.resolution || initial.resolution,
                             auto: false,
                             title: "",
                           });
@@ -2431,7 +2522,7 @@ function App() {
                       >
                         Reuse prompt
                       </Button>
-                      {["Ready", "Cancelled", "Failed", "Uploaded"].includes(
+                      {j.download !== "pending" && ["Ready", "Cancelled", "Failed", "Uploaded"].includes(
                         j.state,
                       ) && (
                         <Button
@@ -2563,13 +2654,11 @@ function App() {
                     <p role="alert" className="error">{error || data.syncError}</p>
                   )}
                   <p className="account-note">
-                    {data.syncing
-                      ? "Saving to cloud…"
-                      : "Cloud sync on · API keys stay local"}
+                    {cloudStatus || "Cloud sync on · API keys stay local"}
                   </p>
                   <Button
                     variant="outline"
-                    disabled={busy || data.syncing}
+                    disabled={busy || data.syncing || data.restoring}
                     onClick={() => call("sync")}
                   >
                     <Cloud />
@@ -2579,17 +2668,7 @@ function App() {
                     variant="ghost"
                     disabled={busy}
                     onClick={() =>
-                      call("logout", undefined, () => {
-                        localStorage.removeItem("chatRecords");
-                        localStorage.removeItem("saved");
-                        localStorage.removeItem("activeChat");
-                        localStorage.removeItem("draft");
-                        setRecords([]);
-                        setSaved([]);
-                        setActiveId("legacy");
-                        setForm({ ...initial, auto: false });
-                        show();
-                      })
+                      call("logout", undefined, () => show())
                     }
                   >
                     <LogOut />
@@ -2673,7 +2752,7 @@ function App() {
                           )
                         }
                       >
-                        Sign in
+                        {pending === "login" ? "Signing in…" : "Sign in"}
                       </Button>
                       <Separator />
                       <div className="auth-links">
@@ -2715,7 +2794,9 @@ function App() {
                           )
                         }
                       >
-                        Create AutoPush account
+                        {pending === "register"
+                          ? "Creating account…"
+                          : "Create AutoPush account"}
                       </Button>
                       <Button
                         variant="ghost"
@@ -2810,6 +2891,7 @@ function App() {
               <p>
                 This removes the job and local video permanently. YouTube
                 uploads will stay online.
+                {selected?.download && " Its cloud copy is deleted too."}
               </p>
               <Button
                 variant="destructive"
