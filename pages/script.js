@@ -1,6 +1,6 @@
 (() => {
   const REPO = "noobyco/autopush";
-  const INSTALL_SCRIPT_URL = `https://noobyco.github.io/autopush/install.sh`;
+  const INSTALL_SCRIPT_URL = `https://autopush.moinuddin.site/install.sh`;
   const API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
 
   const OS_GROUPS = {
@@ -404,8 +404,8 @@
     // Linux terminal one-liner
     if (selectedGroup === "linux") {
       cmdLinux.value = isLatest
-        ? `curl -fsSL ${INSTALL_SCRIPT_URL} | sh`
-        : `curl -fsSL ${INSTALL_SCRIPT_URL} | AUTOPUSH_VERSION=${selectedVersion} sh`;
+        ? `curl --proto '=https' -fsSL ${INSTALL_SCRIPT_URL} | sh`
+        : `curl --proto '=https' -fsSL ${INSTALL_SCRIPT_URL} | AUTOPUSH_VERSION=${selectedVersion} sh`;
       linuxCli.hidden = false;
     } else {
       linuxCli.hidden = true;

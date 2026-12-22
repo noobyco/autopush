@@ -18,6 +18,7 @@ case "$ARCH" in
 esac
 
 command -v curl >/dev/null 2>&1 || { echo "curl is required." >&2; exit 1; }
+command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
 
 if [ "$VERSION" = "latest" ]; then
   BASE_URL="https://github.com/$REPO/releases/latest/download"
@@ -25,21 +26,30 @@ else
   BASE_URL="https://github.com/$REPO/releases/download/$VERSION"
 fi
 
-APPIMAGE_URL="$BASE_URL/AutoPush-linux-$ASSET_ARCH.AppImage"
+ASSET="AutoPush-linux-$ASSET_ARCH.AppImage"
+APPIMAGE_URL="$BASE_URL/$ASSET"
 BIN_TARGET="$INSTALL_DIR/AutoPush.AppImage"
 
 echo "Installing AutoPush AppImage ($VERSION, $ASSET_ARCH) without sudo..."
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 
-curl -fL "$APPIMAGE_URL" -o "$BIN_TARGET.tmp" || {
+curl --proto '=https' -fL "$APPIMAGE_URL" -o "$BIN_TARGET.tmp" || {
   rm -f "$BIN_TARGET.tmp"
   echo "No Linux AppImage found for version '$VERSION' at $APPIMAGE_URL" >&2
   exit 1
 }
+
+EXPECTED="$(curl --proto '=https' -fsSL "$BASE_URL/SHA256SUMS.txt" | awk -v name="$ASSET" '$2 == name { print $1 }')"
+ACTUAL="$(sha256sum "$BIN_TARGET.tmp" | awk '{ print $1 }')"
+if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+  rm -f "$BIN_TARGET.tmp"
+  echo "The download does not match its published checksum. Nothing was installed." >&2
+  exit 1
+fi
 chmod +x "$BIN_TARGET.tmp"
 mv "$BIN_TARGET.tmp" "$BIN_TARGET"
 
-curl -fsSL "https://noobyco.github.io/autopush/logo.png" -o "$ICON_DIR/autopush.png" || true
+curl --proto '=https' -fsSL "https://autopush.moinuddin.site/logo.png" -o "$ICON_DIR/autopush.png" || true
 ln -sf "$BIN_TARGET" "$BIN_DIR/autopush"
 
 cat > "$APP_DIR/autopush.desktop" <<EOF
