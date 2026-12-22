@@ -12,7 +12,7 @@ import {
   type ProviderId,
 } from "./model-picker";
 import { StatusPanel } from "./status-panel";
-import { Skeleton } from "@/components/ui/skeleton";
+import { DotField } from "./dot-field";
 import { useCallback, useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -407,11 +407,8 @@ function RenderPreview({ job, children }: { job: Job; children: ReactNode }) {
         aspectRatio: ratio,
       }}
     >
-      <Skeleton className="render-glow motion-reduce:animate-none" />
-      <span>
-        <Sparkles />
-        {children}
-      </span>
+      <DotField seed={job.id} />
+      <span className="sr-only">{children}</span>
     </div>
   );
 }
