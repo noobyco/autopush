@@ -78,7 +78,7 @@ async function setup(t) {
   const clipUploads = () =>
     uploads.splice(0).filter((id) => id.startsWith("ap-clip-"));
   const restore = async (secret = password) => {
-    const { jobs, clips, accounts } = await pullBackup(
+    const { jobs, clips, encryptedClips, accounts } = await pullBackup(
       store,
       secret,
       email,
@@ -88,7 +88,13 @@ async function setup(t) {
     );
     const videos = new Map();
     for (const { id } of jobs.filter((job) => job.local)) {
-      const clip = await fetchClip(store, accounts.cloud, id, clips.get(id));
+      const clip = await fetchClip(
+        store,
+        accounts.cloud,
+        id,
+        clips.get(id),
+        encryptedClips.has(id),
+      );
       videos.set(id, clip && clip.toString());
     }
     return (id) => videos.get(id);
@@ -194,6 +200,19 @@ test("plain clips from older versions restore and are then encrypted", async (t)
   assert.equal((await restore())(jobA), "video-a");
   await pushBackup(store, accounts, state, clipPath);
   assert.ok(isEncryptedClip(await store.get(clipKey(email, jobA))));
+});
+
+test("a plain clip is refused where the vault recorded an encrypted one", async (t) => {
+  const { store, state, accounts, clipPath, restore } = await setup(t);
+  state.jobs.push(makeJob(jobB));
+  await pushBackup(store, accounts, state, clipPath);
+  for (const id of [jobA, jobB]) {
+    await store.put(clipKey(email, id), Buffer.from("swapped"), id + ".mp4");
+  }
+  const video = await restore();
+  assert.equal(video(jobA), null);
+  // Only jobA had a file here, so jobB can still be a clip of an old version.
+  assert.equal(video(jobB), "swapped");
 });
 
 test("the clip key survives an older version rewriting the vault", async (t) => {
@@ -430,14 +449,18 @@ test("a restore never replaces unfinished or newer local jobs", async (t) => {
     [{ state: "Queued", local: false }, { state: "Ready" }, "Ready"],
     [{ state: "Ready" }, { state: "Uploaded", video: "v" }, "Uploaded"],
     [{ state: "Failed" }, { state: "Ready" }, "Ready"],
+    [{ state: "Failed", local: false, request: "r" }, { state: "Failed", local: false }, "Failed"],
+    [{ state: "Failed", session: "s" }, { state: "Ready" }, "Failed"],
+    [{ state: "Failed", session: "s" }, { state: "Uploaded", video: "v" }, "Uploaded"],
+    [{ state: "Failed", local: false, request: "r" }, { state: "Queued" }, "Failed", "stopped"],
   ];
-  for (const [local, remote, expected] of cases) {
+  for (const [local, remote, expected, stopped] of cases) {
     await putRemote(context, { jobs: [{ ...makeJob(jobA), ...remote }] });
     const job = { ...makeJob(jobA), ...local };
     const { jobs } = await pullSession(store, accounts, { jobs: [job] });
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0].state, expected, JSON.stringify([local, remote]));
-    if (expected === local.state) {
+    if (expected === local.state && !stopped) {
       // The worker keeps changing this object, so it must not be a copy.
       assert.equal(jobs[0], job);
     }

@@ -180,37 +180,19 @@ export function welcomeMessage(email, name) {
   };
 }
 
-export function loginUpdatedMessage(email, password) {
-  const text =
-    "Your AutoPush username and password were updated.\n\n" +
-    "Email: " +
-    email +
-    "\nPassword: " +
-    password +
-    "\n\nKeep this email private. Anyone with these details can restore your library.";
+export function loginUpdatedMessage(email) {
+  const intro = `The password for ${email} was changed. Sign in on AutoPush with your new password.`;
+  const note =
+    "If you did not make this change, reset your password in AutoPush right away.";
   return {
-    subject: "Your AutoPush login",
-    text,
+    subject: "Your AutoPush password was updated",
+    text: intro + "\n\n" + note,
     html: brandedHtml({
       eyebrow: "Account updated",
-      title: "Your new AutoPush login",
-      intro:
-        "Your AutoPush username and password were updated. Keep this email private.",
-      inner: `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#1a1a24;border:1px solid #303038;border-radius:14px;">
-        <tr>
-          <td style="padding:16px 18px;font-family:'Source Sans 3',Georgia,serif;font-size:15px;color:#a3a3b3;">Email</td>
-        </tr>
-        <tr>
-          <td style="padding:0 18px 12px;font-family:Outfit,Arial,sans-serif;font-size:16px;color:#f6f5fb;">${escapeHtml(email)}</td>
-        </tr>
-        <tr>
-          <td style="padding:0 18px 6px;font-family:'Source Sans 3',Georgia,serif;font-size:15px;color:#a3a3b3;">Password</td>
-        </tr>
-        <tr>
-          <td style="padding:0 18px 16px;font-family:Outfit,ui-monospace,monospace;font-size:16px;color:#f6f5fb;">${escapeHtml(password)}</td>
-        </tr>
-      </table>`,
-      note: "Anyone with these details can restore your library. Sign in on AutoPush with this email and password.",
+      title: "Password updated",
+      intro,
+      inner: "",
+      note,
     }),
   };
 }

@@ -58,3 +58,59 @@ test("createApiClient and remoteStore attach HTTP status codes to errors", async
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("a redirect never carries a password, a token or a backup to another host", async (t) => {
+  const listen = async (handler) => {
+    const server = createServer(handler);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    return "http://127.0.0.1:" + server.address().port;
+  };
+  const leaked = [];
+  const other = await listen((req, res) => {
+    leaked.push(req.method + " " + req.url);
+    res.end("{}");
+  });
+  const base = await listen((req, res) => {
+    req.resume();
+    res.writeHead(307, { location: other + req.url }).end();
+  });
+  const api = createApiClient(base, () => "session");
+  const store = remoteStore(base, () => "session");
+  for (const send of [
+    () => api.login({ email: "a@b.co", password: "the-password" }),
+    () => api.googleRefresh({ refreshToken: "refresh" }),
+    () => api.logout("session"),
+    () => store.get("ap-vault-x"),
+    () => store.put("ap-vault-x", Buffer.from("vault")),
+    () => store.files("ap-clip-"),
+    () => store.usage(),
+    () => store.remove("ap-clip-x"),
+  ]) {
+    await assert.rejects(send);
+  }
+  assert.deepEqual(leaked, []);
+});
+
+test("removing a stored object reports a failure, but not a missing object", async (t) => {
+  let status = 200;
+  const server = createServer((_req, res) => {
+    res.writeHead(status).end("{}");
+  });
+  const stop = () => {
+    server.closeAllConnections();
+    server.close();
+  };
+  t.after(stop);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const store = remoteStore("http://127.0.0.1:" + server.address().port);
+  await store.remove("ap-clip-x");
+  status = 404;
+  await store.remove("ap-clip-x");
+  status = 502;
+  await assert.rejects(store.remove("ap-clip-x"), { status: 502 });
+  stop();
+  await assert.rejects(store.remove("ap-clip-x"));
+});

@@ -25,10 +25,18 @@ import {
 } from "./crypto.mjs";
 import { profiles } from "./accounts.mjs";
 import {
+  isActive,
+  profilePhoto,
+  UNFINISHED,
+  vaultLibrary,
+} from "./library.mjs";
+import {
+  clearDeletion,
   createStorage,
   hasRoom,
   isUnsaved,
   keepWaiting,
+  pendingDeletions,
 } from "./storage.mjs";
 
 export function sessionFrom(cloud) {
@@ -50,12 +58,6 @@ export function sessionRecord(email, name, salt, key, token = "") {
     dek: Buffer.from(key).toString("base64"),
     ...(token ? { token } : {}),
   };
-}
-
-function profilePhoto(data) {
-  const photo = data?.photo;
-  return typeof photo === "string" && photo.length <= 128000 &&
-    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo) ? photo : null;
 }
 
 // Videos use their own random key, kept inside the encrypted vault. A password
@@ -117,20 +119,20 @@ function isListed(listed, email, jobId) {
   );
 }
 
-function recordedClips(data) {
-  return Array.isArray(data.encryptedClips) ? data.encryptedClips : [];
-}
-
 // Clips recorded in the vault that are still stored. A listed clip that is not
 // recorded may be unencrypted, or encrypted with a key that was lost.
 function backedUpClips(data, listed, email) {
   return new Set(
-    recordedClips(data).filter((jobId) => isListed(listed, email, jobId)),
+    data.encryptedClips.filter((jobId) => isListed(listed, email, jobId)),
   );
 }
 
-function openClip(bytes, secret, jobId) {
+function openClip(bytes, secret, jobId, encrypted) {
   if (!isEncryptedClip(bytes)) {
+    if (encrypted) {
+      console.warn("Backed-up video is not the encrypted one: " + jobId);
+      return null;
+    }
     // Backups made before videos were encrypted.
     return bytes;
   }
@@ -144,11 +146,18 @@ function openClip(bytes, secret, jobId) {
 }
 
 // Download and decrypt one video. Returns null if the cloud has no usable copy.
-export async function fetchClip(store, cloud, jobId, listedId) {
+// `encrypted` says that the vault recorded this video as encrypted.
+export async function fetchClip(
+  store,
+  cloud,
+  jobId,
+  listedId,
+  encrypted = false,
+) {
   const bytes =
     (await store.get(clipKey(cloud.email, jobId))) ||
     (listedId ? await store.get(listedId) : null);
-  return bytes ? openClip(bytes, clipSecret(cloud), jobId) : null;
+  return bytes ? openClip(bytes, clipSecret(cloud), jobId, encrypted) : null;
 }
 
 // The library as it was when a restore began. Jobs are edited in place, so they
@@ -189,9 +198,8 @@ function mergeLiveChats(chats, remote, before) {
 // The vault copy has no request or upload session and can be older than this
 // computer, so it must not replace work that is unfinished or further along.
 function keepsLocalJob(local, remote, before) {
-  const active = (job) =>
-    ["Queued", "Generating", "Uploading"].includes(job.state);
   const ahead = (a, b) => (a.local && !b.local) || (a.video && !b.video);
+  const resumable = (job) => job.session || (job.request && !job.local);
   if (
     ["Generating", "Uploading"].includes(local.state) ||
     before.jobs.get(local.id) !== JSON.stringify(local)
@@ -201,12 +209,18 @@ function keepsLocalJob(local, remote, before) {
   if (ahead(remote, local)) {
     return false;
   }
-  return !!ahead(local, remote) || active(local) || active(remote);
+  return !!(
+    ahead(local, remote) ||
+    isActive(local) ||
+    resumable(local) ||
+    remote.error === UNFINISHED
+  );
 }
 
-function mergeLiveJobs(jobs, remote, listed, before) {
+function mergeLiveJobs(jobs, remote, listed, before, deletions) {
   const live = new Map(jobs.map((job) => [job.id, job]));
-  const deleted = (id) => before.jobs.has(id) && !live.has(id);
+  const deleted = (id) =>
+    deletions.includes(id) || (before.jobs.has(id) && !live.has(id));
   const next = mergeJobs(
     jobs,
     remote.filter((job) => {
@@ -259,9 +273,15 @@ async function finishRestore(
       ...(secret ? { clipSecret: secret.toString("base64") } : {}),
     },
   });
-  const jobs = mergeLiveJobs(state.jobs, data.jobs || [], listed, before);
+  const jobs = mergeLiveJobs(
+    state.jobs,
+    data.jobs,
+    listed,
+    before,
+    pendingDeletions(state, cloud.email),
+  );
   const clipChats =
-    (data.chats || []).length || (state.chats || []).length
+    data.chats.length || (state.chats || []).length
       ? []
       : jobs
           .filter((job) => job.local)
@@ -297,6 +317,7 @@ async function finishRestore(
     jobs,
     // Stored file IDs by job ID, for fetchClip.
     clips,
+    encryptedClips: new Set(data.encryptedClips),
     backedUp: backedUpClips(data, listed, cloud.email),
   };
 }
@@ -313,20 +334,23 @@ export async function pushBackup(
   const email = session.email;
   const id = vaultKey(email);
   const latest = await store.get(id);
-  const current = latest ? unpackVaultWithKey(latest, session.key).data : {};
+  const current = vaultLibrary(
+    latest && unpackVaultWithKey(latest, session.key).data,
+  );
   // An older device must not overwrite a photo changed on another computer.
   const photo = profilePhoto(latest ? current : accounts.cloud);
   const secret =
     clipSecret(current) || clipSecret(accounts.cloud) || randomBytes(32);
   // Capture now: signing out clears the live state while uploads are running.
   const local = state.jobs.filter((job) => job.local);
+  const deletions = pendingDeletions(state, email);
   const snapshot = {
     ...snapshotVault(accounts, state),
     photo,
     clipSecret: secret.toString("base64"),
   };
   const listed =
-    (recordedClips(current).length || local.length) && store.files
+    (current.encryptedClips.length || local.length) && store.files
       ? await store.files(clipPrefix(email))
       : [];
   // Clips never change, so one that is recorded and still stored can be skipped.
@@ -349,6 +373,20 @@ export async function pushBackup(
   // The key must be stored before any clip that needs it.
   await putVault();
   await saveWrap(store, email, session.key);
+  // Only now that the vault no longer lists these jobs can they be forgotten.
+  let deletionError;
+  for (const jobId of deletions) {
+    try {
+      await store.remove(clipKey(email, jobId));
+      uploaded.delete(jobId);
+      clearDeletion(state, email, jobId);
+    } catch (error) {
+      deletionError = error;
+    }
+  }
+  if (deletions.length && store.usage) {
+    storage.usage = (await store.usage().catch(() => null)) || storage.usage;
+  }
   for (const job of local) {
     if (!isUnsaved(storage, job, clipPath)) {
       continue;
@@ -382,6 +420,9 @@ export async function pushBackup(
     // Record progress so an interrupted backup does not start over.
     await putVault();
   }
+  if (deletionError) {
+    throw deletionError;
+  }
   return { photo, clipSecret: snapshot.clipSecret };
 }
 
@@ -403,12 +444,13 @@ export async function pullBackup(
       "No AutoPush backup found for that email. Create an AutoPush account first.",
     );
   const { data, salt, key } = unpackVault(blob, requirePassword(password));
+  const library = vaultLibrary(data);
   return finishRestore(
     store,
-    data,
+    library,
     sessionRecord(
       address,
-      displayName(data.name || name, address),
+      displayName(library.name || name, address),
       salt,
       key,
       token,
@@ -424,10 +466,9 @@ export async function pullSession(store, accounts, state) {
   if (!store.ready || !session) return null;
   const before = captureLibrary(state);
   const blob = await store.get(vaultKey(session.email));
-  const data = blob ? unpackVaultWithKey(blob, session.key).data : {};
   return finishRestore(
     store,
-    data,
+    vaultLibrary(blob && unpackVaultWithKey(blob, session.key).data),
     sessionRecord(
       session.email,
       session.name,

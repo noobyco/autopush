@@ -46,5 +46,12 @@ export function signOutWarning(lost: number) {
   return `${videos(lost)} on this computer ${one ? "has" : "have"} no confirmed copy in the cloud. Signing out deletes ${one ? "it" : "them"} permanently.`;
 }
 
+export function replaceWarning(owner: string, lost: number) {
+  const removal = `This computer holds the library of ${owner}. Signing in with another account removes that library, its API keys and its YouTube connections from this computer.`;
+  return lost
+    ? `${removal} ${videos(lost)} ${lost === 1 ? "has" : "have"} no confirmed copy in the cloud and will be deleted permanently.`
+    : removal;
+}
+
 export const signOutAction = (lost: number) =>
   `Delete ${videos(lost)} and sign out`;

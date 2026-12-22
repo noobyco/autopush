@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { ownerId } from "./cloud.mjs";
 
 // What is known about the cloud storage of one account. Each account gets a new
 // one, so a late response can never change the numbers of another account.
@@ -42,4 +43,24 @@ export function isUnsaved(storage, job, clipPath) {
 export function signOutLoss(storage, jobs, clipPath, accepted) {
   const lost = jobs.filter((job) => isUnsaved(storage, job, clipPath)).length;
   return lost > (Number.isInteger(accepted) ? accepted : 0) ? lost : 0;
+}
+
+// Jobs deleted on this computer whose cloud copy may still exist. The list
+// outlives signing out, so that a later restore does not bring them back.
+export function pendingDeletions(state, email) {
+  return state.deletions?.[ownerId(email)] || [];
+}
+
+export function addDeletion(state, email, jobId) {
+  const jobIds = new Set(pendingDeletions(state, email)).add(jobId);
+  state.deletions = { ...state.deletions, [ownerId(email)]: [...jobIds] };
+}
+
+export function clearDeletion(state, email, jobId) {
+  const { [ownerId(email)]: jobIds = [], ...others } = state.deletions || {};
+  const left = jobIds.filter((id) => id !== jobId);
+  state.deletions = {
+    ...others,
+    ...(left.length ? { [ownerId(email)]: left } : {}),
+  };
 }

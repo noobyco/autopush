@@ -50,6 +50,8 @@ export function createApiClient(baseUrl, getToken = () => "", options = {}) {
     const res = await fetch(`${clean}${path}`, {
       ...options,
       headers,
+      // Following one could send a password or a token to another host.
+      redirect: "error",
       signal: options.signal || AbortSignal.timeout(60000),
     });
     const text = await res.text();
@@ -83,6 +85,15 @@ export function createApiClient(baseUrl, getToken = () => "", options = {}) {
         method: "POST",
         auth: false,
         body: JSON.stringify({ email, password }),
+      });
+    },
+    // Takes the token because the local session is already gone by then.
+    async logout(token) {
+      return request("/auth/logout", {
+        method: "POST",
+        auth: false,
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(5000),
       });
     },
     async recover(email) {
