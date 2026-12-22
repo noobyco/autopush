@@ -190,8 +190,8 @@
                 </li>
                 <li>
                   <strong>Generated videos:</strong> Video files you generate are stored locally
-                  under Electron user data and, when signed in, backed up to your account storage
-                  folder (identified only by a SHA-256 hash of your email).
+                  under Electron user data and, when signed in, encrypted with
+                  <code>AES-256-GCM</code> before being backed up to your account storage folder (identified only by a SHA-256 hash of your email).
                 </li>
               </ul>
             </section>

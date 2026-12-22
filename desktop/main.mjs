@@ -49,6 +49,12 @@ import { unpackVault } from "./crypto.mjs";
 import { completeReset, requestReset } from "./recovery.mjs";
 import { mailConfig, sendMail, welcomeMessage } from "./mail.mjs";
 import { createEdit, createJobs, publishing } from "./jobs.mjs";
+import {
+  createSyncTimer,
+  DRAFT_SYNC_DELAY,
+  SYNC_DELAY,
+  workspaceOutline,
+} from "./sync-timer.mjs";
 
 import {
   profiles,
@@ -183,7 +189,7 @@ async function start() {
   });
   let syncing = false;
   let syncError = "";
-  let syncTimer;
+  const syncTimer = createSyncTimer(() => void backupNow());
   let backupPending = false;
   function expire() {
     const next = prune(accounts);
@@ -321,12 +327,9 @@ async function start() {
     state.saved = [];
     state.activeChat = "legacy";
   }
-  function queueBackup() {
+  function queueBackup(delay = SYNC_DELAY) {
     if (!store.ready || !accounts.cloud) return;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => {
-      void backupNow();
-    }, 1200);
+    syncTimer.schedule(delay);
   }
   function finishSync() {
     syncing = false;
@@ -347,19 +350,24 @@ async function start() {
     if (!win.isDestroyed()) win.webContents.send("update", snapshot());
     try {
       const cloud = accounts.cloud;
-      const photo = await pushBackup(store, accounts, state, path);
-      if (accounts.cloud === cloud && photo !== undefined && photo !== cloud.photo)
-        setAccounts({ ...accounts, cloud: { ...cloud, photo } });
+      const pushed = await pushBackup(store, accounts, state, path);
+      if (
+        pushed &&
+        accounts.cloud === cloud &&
+        (pushed.photo !== cloud.photo || pushed.clipSecret !== cloud.clipSecret)
+      ) {
+        setAccounts({ ...accounts, cloud: { ...cloud, ...pushed } });
+      }
     } catch (error) {
       if (!handleAuthError(error)) syncError = error.message;
     } finally {
       finishSync();
     }
   }
-  function save() {
+  function save(syncDelay = SYNC_DELAY) {
     write(file, JSON.stringify(state));
     if (!win.isDestroyed()) win.webContents.send("update", snapshot());
-    queueBackup();
+    queueBackup(syncDelay);
   }
   let busy = false;
   async function run() {
@@ -495,6 +503,7 @@ async function start() {
         "Unlock the system keyring and restart AutoPush to save accounts.",
       );
     const j = jobs.find((j) => j.id === v?.id);
+    let syncDelay = SYNC_DELAY;
     switch (action) {
       case "load":
         return snapshot();
@@ -726,6 +735,7 @@ async function start() {
         jobs.splice(jobs.indexOf(j), 1);
         break;
       case "workspace": {
+        const outline = workspaceOutline(state);
         if (
           Array.isArray(v?.chats) &&
           (v.chats.length || !state.chats.length || !accounts.cloud)
@@ -740,6 +750,9 @@ async function start() {
             .slice(0, 100);
         if (typeof v?.activeChat === "string" && v.activeChat.length <= 64)
           state.activeChat = v.activeChat;
+        if (workspaceOutline(state) === outline) {
+          syncDelay = DRAFT_SYNC_DELAY;
+        }
         break;
       }
       case "register":
@@ -831,6 +844,11 @@ async function start() {
         break;
       }
       case "logout":
+        // Signing out wipes local data, so send any draft still waiting to sync.
+        if (syncTimer.pending()) {
+          syncTimer.cancel();
+          await backupNow();
+        }
         wipeLocalLibrary();
         setAccounts(profiles({}));
         syncError = "";
@@ -914,7 +932,7 @@ async function start() {
         let diskUsed = 0,
           diskTotal = 0;
         try {
-          const fs = statfsSync(existsSync(media) ? media : app.getPath("userData"));
+          const fs = statfsSync(folder);
           diskTotal = fs.blocks * fs.bsize;
           diskUsed = diskTotal - fs.bavail * fs.bsize;
         } catch {}
@@ -959,7 +977,7 @@ async function start() {
       default:
         throw Error("Unknown action");
     }
-    save();
+    save(syncDelay);
     void run();
     return snapshot();
   });

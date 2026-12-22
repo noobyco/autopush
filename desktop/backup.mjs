@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import {
   clipKey,
@@ -9,7 +10,10 @@ import {
 } from "./cloud.mjs";
 import { saveWrap } from "./recovery.mjs";
 import {
+  decryptClip,
   displayName,
+  encryptClip,
+  isEncryptedClip,
   normalizeEmail,
   packVault,
   packWithKey,
@@ -44,6 +48,13 @@ function profilePhoto(data) {
   const photo = data?.photo;
   return typeof photo === "string" && photo.length <= 128000 &&
     /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo) ? photo : null;
+}
+
+// Videos use their own random key, kept inside the encrypted vault. A password
+// reset replaces the vault key, so clips must not depend on it directly.
+function clipSecret(data) {
+  const key = Buffer.from(String(data?.clipSecret || ""), "base64");
+  return key.length === 32 ? key : null;
 }
 
 // Change only the profile in the latest encrypted vault. No video re-upload.
@@ -90,7 +101,21 @@ function mergeSaved(local = [], remote = []) {
   ].slice(0, 100);
 }
 
-async function attachClips(store, email, jobs, clipPath, writeClip) {
+function openClip(bytes, secret, job) {
+  if (!isEncryptedClip(bytes)) {
+    // Backups made before videos were encrypted.
+    return bytes;
+  }
+  try {
+    return decryptClip(bytes, secret, job.id);
+  } catch {
+    // One unreadable video must not block restoring the rest of the library.
+    console.warn("Could not decrypt backed-up video " + job.id);
+    return null;
+  }
+}
+
+async function attachClips(store, email, jobs, clipPath, writeClip, secret) {
   const next = mergeJobs([], jobs);
   const known = new Set(next.map((job) => job.id));
   const listed = store.files ? await store.files(clipPrefix(email)) : [];
@@ -119,7 +144,10 @@ async function attachClips(store, email, jobs, clipPath, writeClip) {
     const bytes =
       (await store.get(clipKey(email, job.id))) ||
       (listedId ? await store.get(listedId) : null);
-    if (bytes) writeClip(job, bytes);
+    const clip = bytes && openClip(bytes, secret, job);
+    if (clip) {
+      writeClip(job, clip);
+    }
   }
   return { jobs: next };
 }
@@ -134,13 +162,17 @@ async function finishRestore(
   writeClip,
 ) {
   await saveWrap(store, cloud.email, Buffer.from(cloud.dek, "base64"));
+  const secret =
+    clipSecret(data) ||
+    (accounts.cloud?.email === cloud.email ? clipSecret(accounts.cloud) : null);
+  // Spread every provider so new ones are never dropped by a restore.
   const restored = profiles({
-    environmentId: accounts.environmentId,
-    grok: accounts.grok,
-    youtube: accounts.youtube,
-    grokId: accounts.grokId,
-    youtubeId: accounts.youtubeId,
-    cloud: { ...cloud, photo: profilePhoto(data) },
+    ...accounts,
+    cloud: {
+      ...cloud,
+      photo: profilePhoto(data),
+      ...(secret ? { clipSecret: secret.toString("base64") } : {}),
+    },
   });
   const attached = await attachClips(
     store,
@@ -148,6 +180,7 @@ async function finishRestore(
     mergeJobs(state.jobs, data.jobs || []),
     clipPath,
     writeClip,
+    secret,
   );
   const clipChats =
     (data.chats || []).length || (state.chats || []).length
@@ -172,30 +205,65 @@ export async function pushBackup(store, accounts, state, clipPath) {
   const session = sessionFrom(accounts.cloud);
   if (!store.ready || !session) return;
   const email = session.email;
-  for (const job of state.jobs) {
-    if (!job.local) continue;
+  const id = vaultKey(email);
+  const latest = await store.get(id);
+  const current = latest ? unpackVaultWithKey(latest, session.key).data : {};
+  // An older device must not overwrite a photo changed on another computer.
+  const photo = profilePhoto(latest ? current : accounts.cloud);
+  const secret =
+    clipSecret(current) || clipSecret(accounts.cloud) || randomBytes(32);
+  // Capture now: signing out clears the live state while uploads are running.
+  const local = state.jobs.filter((job) => job.local);
+  const snapshot = {
+    ...snapshotVault(accounts, state),
+    photo,
+    clipSecret: secret.toString("base64"),
+  };
+  const recorded = new Set(
+    Array.isArray(current.encryptedClips) ? current.encryptedClips : [],
+  );
+  const listed =
+    recorded.size && store.files ? await store.files(clipPrefix(email)) : [];
+  // Clips never change, so one that is recorded and still stored can be skipped.
+  const uploaded = new Set(
+    [...recorded].filter((jobId) =>
+      listed.some(
+        (file) =>
+          jobIdFromClip(file) === jobId ||
+          file.customId?.startsWith(clipKey(email, jobId)),
+      ),
+    ),
+  );
+  const putVault = () =>
+    store.put(
+      id,
+      packWithKey(
+        { ...snapshot, encryptedClips: [...uploaded] },
+        session.salt,
+        session.key,
+      ),
+      "autopush.vault",
+      "application/octet-stream",
+    );
+  // The key must be stored before any clip that needs it.
+  await putVault();
+  await saveWrap(store, email, session.key);
+  for (const job of local) {
     const file = clipPath(job);
-    if (!existsSync(file)) continue;
+    if (uploaded.has(job.id) || !existsSync(file)) {
+      continue;
+    }
     await store.put(
       clipKey(email, job.id),
-      readFileSync(file),
+      encryptClip(readFileSync(file), secret, job.id),
       job.id + ".mp4",
       "video/mp4",
     );
+    uploaded.add(job.id);
+    // Record progress so an interrupted backup does not start over.
+    await putVault();
   }
-  // An older device must not overwrite a photo changed on another computer.
-  const latest = await store.get(vaultKey(email));
-  const photo = latest ? profilePhoto(unpackVaultWithKey(latest, session.key).data)
-    : profilePhoto(accounts.cloud);
-  const snapshot = { ...snapshotVault(accounts, state), photo };
-  await store.put(
-    vaultKey(email),
-    packWithKey(snapshot, session.salt, session.key),
-    "autopush.vault",
-    "application/octet-stream",
-  );
-  await saveWrap(store, email, session.key);
-  return photo;
+  return { photo, clipSecret: snapshot.clipSecret };
 }
 
 export async function pullBackup(
