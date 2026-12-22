@@ -1516,35 +1516,19 @@ button.frame-thumb {
 }
 .render-preview {
   position: relative;
-  display: grid;
-  place-items: center;
   width: min(100%, 370px);
   max-height: 38dvh;
   margin-block: 10px;
   overflow: hidden;
   border-radius: var(--radius-xl);
-  background: var(--muted);
 }
-.render-preview .render-glow {
+.render-preview canvas {
   position: absolute;
-  inset: -14%;
-  background:
-    radial-gradient(ellipse at 33% 25%, var(--lavender), transparent 53%),
-    radial-gradient(ellipse at 68% 82%, var(--primary), transparent 48%),
-    var(--card);
-  filter: blur(26px);
-}
-.render-preview span {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--background) 78%, transparent);
-}
-.render-preview svg {
-  width: 16px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--primary);
+  transition: none;
 }
 .reels .render-preview {
   margin-inline: auto;
@@ -1588,11 +1572,6 @@ button.frame-thumb {
   .edit-screen video {
     max-height: 65dvh;
   }
-}
-.render-preview span {
-  font-size: 12px;
-  text-align: center;
-  max-width: 100%;
 }
 .model-actions {
   margin-left: auto;
