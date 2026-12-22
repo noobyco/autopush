@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import {
   clipKey,
@@ -11,6 +11,7 @@ import {
 } from "./cloud.mjs";
 import { saveWrap } from "./recovery.mjs";
 import {
+  CLIP_OVERHEAD,
   decryptClip,
   displayName,
   encryptClip,
@@ -23,6 +24,12 @@ import {
   unpackVaultWithKey,
 } from "./crypto.mjs";
 import { profiles } from "./accounts.mjs";
+import {
+  createStorage,
+  hasRoom,
+  isUnsaved,
+  keepWaiting,
+} from "./storage.mjs";
 
 export function sessionFrom(cloud) {
   if (!cloud?.email || !cloud.salt || !cloud.dek) return null;
@@ -100,6 +107,26 @@ export function mergeSaved(local = [], remote = []) {
   return [
     ...new Set([...local, ...remote].filter((p) => typeof p === "string")),
   ].slice(0, 100);
+}
+
+function isListed(listed, email, jobId) {
+  return listed.some(
+    (file) =>
+      jobIdFromClip(file) === jobId ||
+      file.customId?.startsWith(clipKey(email, jobId)),
+  );
+}
+
+function recordedClips(data) {
+  return Array.isArray(data.encryptedClips) ? data.encryptedClips : [];
+}
+
+// Clips recorded in the vault that are still stored. A listed clip that is not
+// recorded may be unencrypted, or encrypted with a key that was lost.
+function backedUpClips(data, listed, email) {
+  return new Set(
+    recordedClips(data).filter((jobId) => isListed(listed, email, jobId)),
+  );
 }
 
 function openClip(bytes, secret, jobId) {
@@ -270,10 +297,17 @@ async function finishRestore(
     jobs,
     // Stored file IDs by job ID, for fetchClip.
     clips,
+    backedUp: backedUpClips(data, listed, cloud.email),
   };
 }
 
-export async function pushBackup(store, accounts, state, clipPath) {
+export async function pushBackup(
+  store,
+  accounts,
+  state,
+  clipPath,
+  storage = createStorage(),
+) {
   const session = sessionFrom(accounts.cloud);
   if (!store.ready || !session) return;
   const email = session.email;
@@ -291,23 +325,18 @@ export async function pushBackup(store, accounts, state, clipPath) {
     photo,
     clipSecret: secret.toString("base64"),
   };
-  const recorded = new Set(
-    Array.isArray(current.encryptedClips) ? current.encryptedClips : [],
-  );
   const listed =
-    recorded.size && store.files ? await store.files(clipPrefix(email)) : [];
+    (recordedClips(current).length || local.length) && store.files
+      ? await store.files(clipPrefix(email))
+      : [];
   // Clips never change, so one that is recorded and still stored can be skipped.
-  const uploaded = new Set(
-    [...recorded].filter((jobId) =>
-      listed.some(
-        (file) =>
-          jobIdFromClip(file) === jobId ||
-          file.customId?.startsWith(clipKey(email, jobId)),
-      ),
-    ),
-  );
+  const uploaded = backedUpClips(current, listed, email);
+  storage.backedUp = uploaded;
+  const put = async (...object) => {
+    storage.usage = (await store.put(...object)) || storage.usage;
+  };
   const putVault = () =>
-    store.put(
+    put(
       id,
       packWithKey(
         { ...snapshot, encryptedClips: [...uploaded] },
@@ -321,17 +350,35 @@ export async function pushBackup(store, accounts, state, clipPath) {
   await putVault();
   await saveWrap(store, email, session.key);
   for (const job of local) {
-    const file = clipPath(job);
-    if (uploaded.has(job.id) || !existsSync(file)) {
+    if (!isUnsaved(storage, job, clipPath)) {
       continue;
     }
-    await store.put(
-      clipKey(email, job.id),
-      encryptClip(readFileSync(file), secret, job.id),
-      job.id + ".mp4",
-      "video/mp4",
-    );
+    const file = clipPath(job);
+    // Replacing the unencrypted copy of an older version only adds the overhead.
+    const added =
+      CLIP_OVERHEAD +
+      (isListed(listed, email, job.id) ? 0 : statSync(file).size);
+    if (!hasRoom(storage, job.id, added)) {
+      keepWaiting(storage, job.id);
+      continue;
+    }
+    try {
+      await put(
+        clipKey(email, job.id),
+        encryptClip(readFileSync(file), secret, job.id),
+        job.id + ".mp4",
+        "video/mp4",
+      );
+    } catch (error) {
+      if (error.code !== "STORAGE_FULL") {
+        throw error;
+      }
+      storage.usage = error.usage || storage.usage;
+      keepWaiting(storage, job.id);
+      continue;
+    }
     uploaded.add(job.id);
+    storage.waiting.delete(job.id);
     // Record progress so an interrupted backup does not start over.
     await putVault();
   }

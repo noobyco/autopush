@@ -35,10 +35,13 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `desktop/cloud.mjs` | Storage through the backend, plus a local folder store for offline development |
 | `desktop/backup.mjs` | Backup and restore of the library, including merge rules |
 | `desktop/crypto.mjs`, `desktop/recovery.mjs` | Vault and clip encryption, password reset |
+| `desktop/storage.mjs` | Cloud usage, which videos are not backed up, and what signing out would delete |
 | `desktop/downloads.mjs`, `desktop/sync-timer.mjs` | Background clip downloads and sync timing |
 | `desktop/updates.mjs` | In-app updater |
 | `src/main.tsx` | Main interface: Studio, Library, Editor and dialogs |
 | `src/status-panel.tsx`, `src/model-picker.tsx`, `src/clip-player.tsx` | Right side panel, model picker and player |
+| `src/storage-usage.ts` | Texts and levels for the storage bar and sign out warning |
+| `src/dot-field.tsx` | Dot animation for videos that are generating or downloading |
 | `src/preferences.tsx`, `src/general-settings.tsx`, `src/connection-settings.tsx` | Settings pages |
 | `src/app-updates.tsx` | Update badge, popover and About page |
 | `src/components/ui/` | Shared components. Reuse these before writing a new one |
@@ -74,6 +77,7 @@ How data moves:
 ## Rules the code does not show
 
 - Installed copies update when their owner chooses, so older versions stay in use. Changes to the backend API, vault format or clip format must keep released versions working.
+- The backend sets the storage limit per user. Read it from `GET /storage/usage`, and never write the number in the app. An older backend has no such route, so the bar is hidden.
 - Never delete a video that has no cloud copy without asking the user.
 - Keep vault encryption settings unchanged unless every released version can still open the vault.
 - Never put a secret in the app. It ships only the public backend URL.

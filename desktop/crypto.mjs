@@ -88,6 +88,8 @@ export function unpackVaultWithKey(blob, key) {
 }
 
 const CLIP_MAGIC = Buffer.from("APC1");
+// Magic, IV and authentication tag stored in front of an encrypted clip.
+export const CLIP_OVERHEAD = 32;
 
 export function isEncryptedClip(blob) {
   return blob.length >= 32 && blob.subarray(0, 4).equals(CLIP_MAGIC);

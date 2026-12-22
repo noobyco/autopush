@@ -12,6 +12,12 @@ import {
   type ProviderId,
 } from "./model-picker";
 import { StatusPanel } from "./status-panel";
+import {
+  backupNote,
+  signOutAction,
+  signOutWarning,
+  type StorageUsage,
+} from "./storage-usage";
 import { DotField } from "./dot-field";
 import { useCallback, useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -275,6 +281,11 @@ type Snapshot = {
   syncError?: string;
   restoring?: boolean;
   restored?: number;
+  storage?: StorageUsage | null;
+  unsaved?: number;
+  cloudFull?: boolean;
+  // Set when signing out was refused: videos it would delete for good.
+  discard?: number;
   chats?: ChatRecord[];
   saved?: string[];
   activeChat?: string;
@@ -1126,7 +1137,11 @@ function App() {
     }, 250);
     return () => clearTimeout(id);
   }, [activeId, form, records]);
-  async function call(action: string, value?: unknown, done?: () => void) {
+  async function call(
+    action: string,
+    value?: unknown,
+    done?: (next: Snapshot) => void,
+  ) {
     setBusy(true);
     setPending(action);
     if (action === "connect") setConnecting(true);
@@ -1136,12 +1151,13 @@ function App() {
       if (next) setData(next);
       if (
         next &&
+        !next.discard &&
         (action === "login" || action === "register" || action === "logout")
       ) {
         setSourceId("");
         setInstruction("");
       }
-      done?.();
+      done?.(next);
     } catch (e) {
       setError(String(e).split("Error: ").pop()!);
     } finally {
@@ -1150,6 +1166,12 @@ function App() {
       if (action === "connect") setConnecting(false);
     }
   }
+  const [discard, setDiscard] = useState(0);
+  const signOut = (accepted?: number) =>
+    call("logout", { discard: accepted }, (next) => {
+      setDiscard(next.discard ?? 0);
+      show(next.discard ? "Sign out?" : "");
+    });
   const count = form.prompt.split(/\n\s*\n/).filter((s) => s.trim()).length;
   const rateMap: Record<string, Record<string, number>> = {
     [model]: { "480p": 0.08, "720p": 0.14, "1080p": 0.25 },
@@ -2205,6 +2227,9 @@ function App() {
                 ltxConnected={!!ltx}
                 ltxLabel={ltx ? profileLabel(ltx, "ltx") : undefined}
                 channelName={channel?.name}
+                storage={data.storage}
+                unsaved={data.unsaved}
+                cloudFull={data.cloudFull}
                 jobs={thread}
                 onOpenProviders={() => go("Providers")}
                 onOpenAccounts={() => go("Accounts")}
@@ -2599,7 +2624,9 @@ function App() {
                     ? "Sign in with email and password, create an account, or reset a forgotten password."
                     : modal === "Saved prompts"
                       ? "Select a prompt to load it into Studio."
-                      : selected?.title}
+                      : modal === "Sign out?"
+                        ? signOutWarning(discard)
+                        : selected?.title}
             </DialogDescription>
           </DialogHeader>
           {modal === "Chat history" && sidebar}
@@ -2651,7 +2678,7 @@ function App() {
                     <p role="alert" className="error">{error || data.syncError}</p>
                   )}
                   <p className="account-note">
-                    {cloudStatus || "Cloud sync on · API keys stay local"}
+                    {cloudStatus || backupNote(data.unsaved, data.cloudFull)}
                   </p>
                   <Button
                     variant="outline"
@@ -2664,9 +2691,7 @@ function App() {
                   <Button
                     variant="ghost"
                     disabled={busy}
-                    onClick={() =>
-                      call("logout", undefined, () => show())
-                    }
+                    onClick={() => signOut()}
                   >
                     <LogOut />
                     Sign out
@@ -2899,6 +2924,20 @@ function App() {
                 Delete locally
               </Button>
             </>
+          )}
+          {modal === "Sign out?" && (
+            <div className="row removal">
+              <Button variant="ghost" onClick={() => show()}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={busy}
+                onClick={() => signOut(discard)}
+              >
+                {signOutAction(discard)}
+              </Button>
+            </div>
           )}
           {modal && modal !== "AutoPush account" && notice}
         </DialogContent>
