@@ -1,6 +1,3 @@
-header {
-  background: var(--chrome, var(--background));
-}
 .rail,
 .pref-sidebar {
   background: var(--sidebar, var(--card));

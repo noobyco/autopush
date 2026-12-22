@@ -26,15 +26,6 @@ html[data-mode="light"] {
 body {
   font-size: 14px;
 }
-header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  border-bottom: 1px solid var(--border);
-  background: var(--chrome, var(--background));
-}
-.bar,
-.brand,
 nav,
 .actions,
 .row,
@@ -45,29 +36,13 @@ label,
   align-items: center;
   gap: 10px;
 }
-.bar,
 .row {
   justify-content: space-between;
 }
-.bar {
-  margin: 0;
-  max-width: none;
-  padding: 10px 18px;
-  flex-wrap: wrap;
-}
-.brand {
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-}
-.brand img,
 .auth-hero img {
-  width: 34px;
-  height: 34px;
   object-fit: contain;
   background: transparent;
 }
-.brand img,
 .rail-logo img,
 .auth-hero img {
   filter: contrast(1.16) saturate(1.12)
@@ -76,7 +51,6 @@ label,
     drop-shadow(0 0.55px 0 rgba(0, 0, 0, 0.82))
     drop-shadow(0 -0.55px 0 rgba(0, 0, 0, 0.82));
 }
-html.dark .brand img,
 html.dark .rail-logo img,
 html.dark .auth-hero img {
   filter: contrast(1.14) saturate(1.1) brightness(1.06)
@@ -101,10 +75,6 @@ nav button,
 aside button {
   color: var(--muted-foreground);
 }
-header button[aria-current] {
-  color: var(--lavender);
-  background: var(--accent);
-}
 button {
   cursor: pointer;
 }
@@ -118,16 +88,10 @@ svg.youtube {
   width: 21px !important;
   height: 16px !important;
 }
-main {
-  max-width: 1180px;
-  margin: auto;
-  padding: 30px 5% 50px;
-}
 .studio,
 .editor,
 .composer,
 .publish,
-article,
 aside {
   display: flex;
   flex-direction: column;
@@ -167,7 +131,6 @@ small {
 }
 .composer,
 .publish,
-article,
 aside {
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -309,12 +272,6 @@ aside h2 svg {
 .wrap {
   flex-wrap: wrap;
 }
-article {
-  margin: 12px 0;
-  gap: 12px;
-}
-article h2,
-article p,
 .saved,
 [data-slot="dialog-description"],
 .error {
@@ -357,15 +314,6 @@ video,
   }
 }
 @media (min-width: 810px) {
-  .bar {
-    flex-wrap: nowrap;
-    padding: 16px 3%;
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-  }
-  .bar > .actions {
-    justify-self: end;
-  }
   nav {
     order: initial;
     gap: 6px;
@@ -377,9 +325,6 @@ video,
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
     gap: clamp(28px, 4vw, 64px);
-  }
-  main {
-    padding: clamp(32px, 6vh, 82px) 4%;
   }
   .stage {
     min-height: clamp(480px, 64vh, 720px);
@@ -402,10 +347,6 @@ video,
   }
 }
 @media (min-width: 1100px) {
-  main {
-    width: 90%;
-    padding-inline: 0;
-  }
   .studio {
     grid-template-columns: 1.42fr 1fr;
   }
@@ -527,18 +468,10 @@ video,
   background: var(--card);
   padding: 8px;
 }
-@media (max-width: 380px) {
-  .bar {
-    padding-inline: 10px;
-  }
-}
 .profile span {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: clamp(66px, 100vw - 236px, 180px);
-}
-.bar > .actions {
-  min-width: 0;
 }
 .chat {
   width: 100%;
@@ -677,8 +610,7 @@ video,
   padding: 10px;
   text-align: center;
 }
-.settings,
-.details {
+.settings {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -694,56 +626,9 @@ video,
 .settings .saved {
   text-align: left;
 }
-.library {
-  max-width: 920px;
-}
-.reels {
-  display: grid;
-  gap: 24px;
-}
-.reels article {
-  margin: 0;
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-  background: var(--card);
-}
-.reels video {
-  width: 100%;
-  object-fit: contain;
-  background: black;
-  aspect-ratio: 9/16;
-  max-height: 63dvh;
-  border-radius: 0;
-}
-.reels .details {
-  padding: 16px;
-  gap: 10px;
-}
-.reels .details p {
-  color: var(--foreground);
-  line-height: 1.55;
-  max-height: 10em;
-  overflow: auto;
-}
-.reels .details h2 {
-  font-size: 16px;
-}
 @media (min-width: 600px) {
   .chat .composer {
     padding: 16px 18px;
-  }
-  .reels article {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: center;
-  }
-  .reels video {
-    max-height: 74dvh;
-  }
-  .reels .details {
-    padding: 24px;
-    gap: 16px;
   }
 }
 @media (min-width: 810px) {
@@ -756,27 +641,8 @@ video,
   }
 }
 @media (max-width: 380px) {
-  .brand {
-    font-size: 17px;
-    gap: 5px;
-  }
-  .brand img {
-    width: 26px;
-    height: 26px;
-  }
-  .bar {
-    gap: 5px;
-  }
   .toolrow button[data-slot] {
     padding-inline: 6px;
-  }
-}
-html {
-  scroll-padding-top: 124px;
-}
-@media (min-width: 810px) {
-  html {
-    scroll-padding-top: 74px;
   }
 }
 main.workspace {
@@ -1003,6 +869,11 @@ html[data-motion="reduced"] .icon-nav .icon-tab[data-slot="button"] {
   font-size: 14px;
   font-weight: 500;
 }
+.header-count {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .history {
   display: flex;
   flex-direction: column;
@@ -1118,12 +989,10 @@ main.workspace {
   margin: 0;
   height: 100dvh;
 }
-.details,
 .estimate {
   overflow-wrap: anywhere;
 }
-.settings > .row,
-.details > .row {
+.settings > .row {
   flex-wrap: wrap;
 }
 @media (max-width: 599px), (max-height: 700px) {
@@ -1159,18 +1028,6 @@ main.workspace {
 @media (max-width: 420px) {
   nav button[data-slot] {
     padding-inline: 6px;
-  }
-  .bar {
-    padding: 8px;
-    gap: 4px;
-  }
-  .brand {
-    font-size: 17px;
-    gap: 5px;
-  }
-  .brand img {
-    width: 26px;
-    height: 26px;
   }
   .chat-header {
     padding: 4px 10px 0;
@@ -1516,7 +1373,8 @@ button.frame-thumb {
 }
 .render-preview {
   position: relative;
-  width: min(100%, 370px);
+  width: min(100%, 370px, calc(38dvh * var(--ratio)));
+  aspect-ratio: var(--ratio);
   max-height: 38dvh;
   margin-block: 10px;
   overflow: hidden;
@@ -1530,48 +1388,9 @@ button.frame-thumb {
   color: var(--primary);
   transition: none;
 }
-.reels .render-preview {
-  margin-inline: auto;
-}
 .clip-missing {
   padding: 16px;
   color: var(--muted-foreground);
-}
-.video-editor {
-  max-width: 960px;
-  margin: auto;
-}
-.edit-layout {
-  margin-top: 24px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 16px;
-}
-.edit-screen {
-  display: grid;
-  place-items: center;
-  background: black;
-  min-width: 0;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-.edit-screen video {
-  width: 100%;
-  max-height: 42dvh;
-  object-fit: contain;
-}
-.edit-layout textarea {
-  min-height: 110px;
-  resize: vertical;
-}
-@media (min-width: 760px) {
-  .edit-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    padding: 24px;
-  }
-  .edit-screen video {
-    max-height: 65dvh;
-  }
 }
 .model-actions {
   margin-left: auto;
@@ -1628,33 +1447,17 @@ button.frame-thumb {
   }
   .auth-form,
   .publish,
-  .details,
   .settings {
     gap: 12px;
   }
-  .brand {
-    font-size: 17px;
-    gap: 7px;
-  }
-  .brand img {
-    width: 27px;
-    height: 27px;
-  }
-  .bar {
-    padding: 10px 2%;
-  }
   nav button[data-slot] {
     padding-inline: 11px;
-  }
-  main {
-    padding-block: 22px 32px;
   }
   h1 {
     font-size: 26px;
     letter-spacing: -0.75px;
   }
-  h2,
-  .reels .details h2 {
+  h2 {
     font-size: 15px;
   }
   .history {
@@ -1719,10 +1522,6 @@ button.frame-thumb {
   }
   .estimate {
     padding: 6px;
-  }
-  .reels .details {
-    padding: 18px;
-    gap: 12px;
   }
 }
 @media (min-width: 960px) and (pointer: fine) {

@@ -1,0 +1,203 @@
+.library-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  flex-shrink: 0;
+  transition: padding-right 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.library-head,
+.messages.library {
+  padding-inline: 24px;
+}
+@media (min-width: 960px) {
+  main.workspace[data-status-open="true"] .chat :is(.library-head, .library) {
+    padding-right: 292px;
+  }
+}
+.library-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.library-search[data-slot="input-group"] {
+  flex: 0 1 360px;
+  height: 28px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+.library-filter {
+  flex: 0 0 116px;
+}
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 196px), 1fr));
+  gap: 12px;
+  padding-block: 12px 24px;
+}
+/* Neighbours of an open card keep their own height. */
+.library-grid:has([data-expanded="true"]) {
+  align-items: start;
+}
+.library-more {
+  align-self: center;
+  margin-bottom: 24px;
+}
+.video-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.video-frame {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 45%, var(--background));
+}
+/* Child selectors keep these off the player while it is in its dialog. */
+.video-frame > .clip-slot,
+.video-frame > .clip-slot > .clip-player {
+  height: 100%;
+}
+.video-frame > .clip-slot video {
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  background: black;
+}
+.video-frame > .render-preview {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+.video-frame > .clip-missing {
+  text-align: center;
+  font-size: 12px;
+}
+.video-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px 0;
+}
+.video-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.video-heading button[data-slot] {
+  margin-right: -4px;
+}
+.video-heading svg {
+  transition: rotate 140ms ease;
+}
+.video-heading h2 {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.video-text p {
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.video-card[data-expanded="false"] .video-text p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.video-card[data-expanded="false"] .video-prompt {
+  cursor: pointer;
+}
+.video-card[data-expanded="false"] .video-prompt:hover {
+  color: var(--foreground);
+}
+.video-card[data-expanded="true"] .video-prompt {
+  max-height: 480px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.video-card[data-expanded="true"] .video-heading {
+  align-items: flex-start;
+}
+.video-card[data-expanded="true"] .video-heading h2 {
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.video-card[data-expanded="true"] .video-heading svg {
+  rotate: 180deg;
+}
+.video-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.video-meta [data-slot="badge"] {
+  height: 18px;
+  padding-inline: 6px;
+  font-size: 11px;
+}
+.video-meta small {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.video-card[data-expanded="true"] .video-meta {
+  align-items: flex-start;
+}
+.video-card[data-expanded="true"] .video-meta small {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.video-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px 8px 10px;
+}
+.video-actions button[data-size="sm"] {
+  padding-inline: 8px;
+}
+.video-actions .video-more {
+  margin-left: auto;
+}
+.video-card
+  button[data-variant="ghost"]:is(.video-more, .video-heading *):not(
+    :hover,
+    :focus-visible,
+    [aria-expanded="true"]
+  ) {
+  color: var(--muted-foreground);
+}
+html[data-motion="reduced"] :is(.video-heading svg, .library-head) {
+  transition: none;
+}
