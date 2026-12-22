@@ -45,6 +45,10 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `src/storage-usage.ts` | Texts and levels for the storage bar and sign out warning |
 | `src/setup-flow.tsx` | Full window setup on a fresh install: account, provider, YouTube |
 | `src/mascot.tsx`, `src/mascot-motion.ts`, `src/mascot-body.ts`, `src/mascot-scene.ts` | Animated 3D logo: component, moves as data, solid shape, WebGL drawing |
+| `src/lab-settings.tsx` | Lab page in Settings for experimental features |
+| `src/pets.tsx`, `src/pet-view.ts` | Walking pet and previews, effects around a pet |
+| `src/pet-bodies.ts`, `src/pet-motion.ts`, `src/pet-scene.ts` | Pets as data, their moves and behaviour, WebGL drawing |
+| `src/keyframes.ts` | Keyframes and springs shared by the logo and the pets |
 | `src/dot-field.tsx` | Dot animation for videos that are generating or downloading |
 | `src/preferences.tsx`, `src/general-settings.tsx`, `src/connection-settings.tsx` | Settings pages |
 | `src/app-updates.tsx` | Update badge, popover and About page |
@@ -106,6 +110,8 @@ How data moves:
 - The setup flow shows only while `onboarded` is missing in localStorage and the app is unused. `setupStep` remembers the step after a restart. Tests that open a fresh profile must choose **Skip to Studio** first.
 - To give the mascot a new move, add an entry to `moves` in `src/mascot-motion.ts`. Every track must end at its resting value. Its face uses only colors from the logo.
 - The numbers in `src/mascot-body.ts` were fitted to the logo artwork. After changing one, check that the front view still matches `src/assets/logo.png`.
+- Put experimental features on the Lab page and keep them off by default. Store their settings with `useLab`.
+- To add a pet, describe it in `src/pet-bodies.ts`. Every move in `src/pet-motion.ts` must start and end at rest. Pets keep their own colors in every theme and never take clicks.
 - Studio, Library and Editor share one sidebar, header and side panel from `src/main.tsx`. A tab fills only the area between them, so nothing around it moves when the user switches.
 - Put a new tab in its own file. Do not add page titles or navigation bars inside a tab.
 
