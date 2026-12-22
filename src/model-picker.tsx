@@ -3,6 +3,14 @@ import { Tooltip } from "radix-ui";
 import grokIcon from "./assets/providers/grok.svg";
 import synthesiaIcon from "./assets/providers/synthesia.svg";
 import ltxIcon from "./assets/providers/ltx.svg";
+import {
+  fitSettings,
+  modelInfo,
+  models as allModels,
+  providerModels,
+  providers,
+  secondsFor,
+} from "../desktop/models.mjs";
 import { useState } from "react";
 import {
   Check,
@@ -24,63 +32,52 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 
-export const grokModel = "grok-imagine-video-1.5";
-export const synthesiaModel = "synthesia-video";
-export const ltxModel = "ltx-video";
-const grokNames: Record<string, string> = {
-  [grokModel]: "Grok Imagine Video 1.5",
-  [grokModel + "-lite"]: "Grok Imagine Video 1.5 Lite",
+export type ProviderId = keyof typeof providers;
+const providerIcons: Record<ProviderId, string> = {
+  grok: grokIcon,
+  synthesia: synthesiaIcon,
+  ltx: ltxIcon,
 };
-const providerNames: Record<string, string> = {
-  [synthesiaModel]: "Synthesia",
-  [ltxModel]: "LTX Video",
-};
-const allNames: Record<string, string> = {
-  ...grokNames,
-  ...providerNames,
-};
-export type ProviderId = "grok" | "synthesia" | "ltx";
-export const modelProvider = (id: string): ProviderId =>
-  id === synthesiaModel ? "synthesia" : id === ltxModel ? "ltx" : "grok";
-export const providerIcon = (provider: ProviderId) =>
-  provider === "synthesia"
-    ? synthesiaIcon
-    : provider === "ltx"
-      ? ltxIcon
-      : grokIcon;
-export const providerTitle = (provider: ProviderId) =>
-  provider === "synthesia"
-    ? "Synthesia"
-    : provider === "ltx"
-      ? "LTX"
-      : "Grok";
-export const modelName = (id: string) => allNames[id] ?? id;
+const providerIds = Object.keys(providers) as ProviderId[];
+export const defaultModel = (provider: ProviderId) =>
+  providerModels(provider)[0];
+export const modelProvider = (id: string) =>
+  (modelInfo(id)?.provider ?? "grok") as ProviderId;
+export const modelName = (id: string) => modelInfo(id)?.name ?? id;
+export function ProviderIcon({
+  provider,
+  size,
+}: {
+  provider: ProviderId;
+  size: number;
+}) {
+  return (
+    <img
+      src={providerIcons[provider]}
+      width={size}
+      height={size}
+      alt=""
+      className={provider === "grok" ? "grok-logo" : undefined}
+    />
+  );
+}
 type Settings = {
   model: string;
   duration: number;
   aspect_ratio: string;
   resolution: string;
 };
-const resolutionMeta: Record<string, { title: string; desc: string }> = {
-  "480p": {
-    title: "480p Standard",
-    desc: "Compact quality with the lowest cost per second.",
-  },
-  "720p": {
-    title: "720p HD",
-    desc: "Balanced quality for YouTube Shorts. Recommended.",
-  },
-  "1080p": {
-    title: "1080p Full HD",
-    desc: "Sharpest detail and clarity. Highest cost per second.",
-  },
+const resolutionNames: Record<string, string> = {
+  "720p": "720p HD",
+  "1080p": "1080p Full HD",
 };
-function choices(_id: string) {
-  return {
-    duration: Array.from({ length: 15 }, (_, i) => i + 1),
-    aspect_ratio: ["9:16", "16:9", "1:1"],
-    resolution: ["480p", "720p", "1080p"],
-  };
+function resolutionOptions(id: string) {
+  return Object.entries(modelInfo(id)?.resolutions ?? {}).map(
+    ([key, { upscaled }]) => [
+      key,
+      upscaled ? key + " upscaled" : (resolutionNames[key] ?? key),
+    ],
+  );
 }
 
 export function ModelPicker({
@@ -88,60 +85,41 @@ export function ModelPicker({
   update,
   frame,
   accounts,
-  grokConnected,
-  synthesiaConnected = false,
-  ltxConnected = false,
+  connected,
 }: {
   value: Settings;
   update: (s: Settings) => void;
   frame: boolean;
   accounts: () => void;
-  grokConnected: boolean;
-  synthesiaConnected?: boolean;
-  ltxConnected?: boolean;
+  connected: Record<ProviderId, boolean>;
 }) {
   const [open, setOpen] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favorites, setFavorites] = useState(() =>
-    Object.keys(allNames).filter(
+    Object.keys(allModels).filter(
       (id) => localStorage.getItem("favorite:" + id) === "1",
     ),
   );
   const starred = favorites.includes(value.model);
   const [search, setSearch] = useState("");
-  const connectedMap: Record<ProviderId, boolean> = {
-    grok: grokConnected,
-    synthesia: synthesiaConnected,
-    ltx: ltxConnected,
-  };
   const activeProvider = modelProvider(value.model);
-  const options = choices(value.model);
+  const ratios = modelInfo(value.model)?.ratios ?? [];
+  const resolutions = resolutionOptions(value.model);
+  const seconds = secondsFor(value.model, value.resolution);
+  const longest = Math.max(
+    ...resolutions.flatMap(([key]) => secondsFor(value.model, key)),
+  );
   function choose(id: string) {
-    const opts = choices(id);
-    update({
-      model: id,
-      duration: opts.duration.includes(value.duration) ? value.duration : 8,
-      aspect_ratio: opts.aspect_ratio.includes(value.aspect_ratio)
-        ? value.aspect_ratio
-        : "9:16",
-      resolution: opts.resolution.includes(value.resolution)
-        ? value.resolution
-        : "720p",
-    });
+    update(fitSettings({ ...value, model: id }));
   }
-  const models = Object.keys(allNames).filter((id) => {
+  const models = Object.keys(allModels).filter((id) => {
     const prov = modelProvider(id);
     return (
-      connectedMap[prov] &&
+      connected[prov] &&
       (favoritesOnly ? favorites.includes(id) : prov === activeProvider) &&
-      allNames[id].toLowerCase().includes(search.trim().toLowerCase())
+      modelName(id).toLowerCase().includes(search.trim().toLowerCase())
     );
   });
-  const providers: { id: ProviderId; label: string; defaultModel: string }[] = [
-    { id: "grok", label: "Grok", defaultModel: grokModel },
-    { id: "synthesia", label: "Synthesia", defaultModel: synthesiaModel },
-    { id: "ltx", label: "LTX", defaultModel: ltxModel },
-  ];
   return (
     <Popover
       open={open}
@@ -158,13 +136,7 @@ export function ModelPicker({
           aria-label="Choose provider and model"
           className="model-trigger"
         >
-          <img
-            src={providerIcon(activeProvider)}
-            width="14"
-            height="14"
-            alt=""
-            className={activeProvider === "grok" ? "grok-logo" : undefined}
-          />
+          <ProviderIcon provider={activeProvider} size={14} />
           <span>{modelName(value.model)}</span>
           <ChevronUp />
         </Button>
@@ -207,29 +179,27 @@ export function ModelPicker({
             >
               <Star fill="currentColor" />
             </TooltipButton>
-            {providers
-              .filter((p) => connectedMap[p.id])
-              .map(({ id, label, defaultModel }) => (
+            {providerIds
+              .filter((id) => connected[id])
+              .map((id) => (
                 <Tooltip.Root key={id}>
                   <Tooltip.Trigger asChild>
                     <Button
                       size="icon"
-                      aria-label={label}
+                      aria-label={providers[id].title}
                       variant="ghost"
                       aria-pressed={!favoritesOnly && activeProvider === id}
                       onClick={() => {
                         setFavoritesOnly(false);
                         setSearch("");
-                        choose(activeProvider === id ? value.model : defaultModel);
+                        choose(
+                          activeProvider === id
+                            ? value.model
+                            : defaultModel(id),
+                        );
                       }}
                     >
-                      <img
-                        src={providerIcon(id)}
-                        width="18"
-                        height="18"
-                        alt=""
-                        className={id === "grok" ? "grok-logo" : undefined}
-                      />
+                      <ProviderIcon provider={id} size={18} />
                     </Button>
                   </Tooltip.Trigger>
                   <Tooltip.Portal>
@@ -238,7 +208,7 @@ export function ModelPicker({
                       sideOffset={7}
                       className="app-tooltip pointer-events-none z-[100] rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md ring-1 ring-border"
                     >
-                      {label}
+                      {providers[id].title}
                     </Tooltip.Content>
                   </Tooltip.Portal>
                 </Tooltip.Root>
@@ -271,7 +241,6 @@ export function ModelPicker({
             />
           </InputGroup>
           {models.map((id, i) => {
-            const prov = modelProvider(id);
             return (
               <Button
                 key={id}
@@ -279,13 +248,7 @@ export function ModelPicker({
                 aria-pressed={value.model === id}
                 onClick={() => choose(id)}
               >
-                <img
-                  className={prov === "grok" ? "grok-logo" : undefined}
-                  src={providerIcon(prov)}
-                  alt=""
-                  width="16"
-                  height="16"
-                />
+                <ProviderIcon provider={modelProvider(id)} size={16} />
                 <span>
                   {modelName(id).replace("Grok Imagine Video", "Imagine Video")}
                 </span>
@@ -320,39 +283,53 @@ export function ModelPicker({
           </Button>
         </div>
         <div className="video-options">
-          <div className="duration-title">
-            Duration <small>{value.duration} sec</small>
-          </div>
-          <div role="group" aria-label="Duration" className="duration-choices">
-            {options.duration.map((sec) => (
-              <Button
-                key={sec}
-                variant="ghost"
-                aria-pressed={value.duration === sec}
-                onClick={() => update({ ...value, duration: sec })}
-              >
-                {sec} sec{value.duration === sec && <Check />}
-              </Button>
-            ))}
-          </div>
-          <div className="resolution-choice">
-            <span>Resolution</span>
-            <Select
-              label="Resolution"
-              value={value.resolution}
-              options={options.resolution.map((key) => [
-                key, resolutionMeta[key].title, resolutionMeta[key].desc,
-              ])}
-              onValueChange={(resolution) => update({ ...value, resolution })}
-            />
-          </div>
+          {resolutions.length ? (
+            <>
+              <div className="duration-title">
+                Duration <small>{value.duration} sec</small>
+              </div>
+              <div role="group" aria-label="Duration" className="duration-choices">
+                {seconds.map((sec) => (
+                  <Button
+                    key={sec}
+                    variant="ghost"
+                    aria-pressed={value.duration === sec}
+                    onClick={() => update({ ...value, duration: sec })}
+                  >
+                    {sec} sec{value.duration === sec && <Check />}
+                  </Button>
+                ))}
+                {seconds.at(-1)! < longest && (
+                  <small>
+                    Lower resolutions allow up to {longest} sec.
+                  </small>
+                )}
+              </div>
+              <div className="resolution-choice">
+                <span>Resolution</span>
+                <Select
+                  label="Resolution"
+                  value={value.resolution}
+                  options={resolutions}
+                  onValueChange={(resolution) =>
+                    update(fitSettings({ ...value, resolution }))
+                  }
+                />
+              </div>
+            </>
+          ) : (
+            <p className="fixed-options">
+              The length follows your script.{" "}
+              {providers[activeProvider].title} sets the resolution.
+            </p>
+          )}
         </div>
         <footer>
           <div role="group" aria-label="Aspect ratio">
             {frame ? (
               <small>From image</small>
             ) : (
-              options.aspect_ratio.map((v) => (
+              ratios.map((v) => (
                 <Button
                   variant="ghost"
                   key={v}
@@ -371,7 +348,7 @@ export function ModelPicker({
               accounts();
             }}
           >
-            {providerTitle(activeProvider)} API <ChevronUp />
+            {providers[activeProvider].title} API <ChevronUp />
           </Button>
         </footer>
       </PopoverContent>

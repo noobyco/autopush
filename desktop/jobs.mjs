@@ -1,4 +1,10 @@
 import { randomUUID } from "node:crypto";
+import {
+  modelInfo,
+  nearestResolution,
+  supports,
+  withoutGuesses,
+} from "./models.mjs";
 import { metadata } from "./providers.mjs";
 export function publishing(form, account) {
   const { visibility, kids, when, description } = form,
@@ -33,15 +39,8 @@ export function publishing(form, account) {
 }
 export function createJobs(form, account) {
   const { model, duration, aspect_ratio, resolution } = form;
-  if (
-    (!["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite", "synthesia-video", "ltx-video"].includes(model)) ||
-    !["9:16", "16:9", "1:1"].includes(aspect_ratio) ||
-    !Number.isInteger(duration) ||
-    duration < 1 ||
-    duration > 15 ||
-    !["480p", "720p", "1080p"].includes(resolution)
-  )
-    throw Error("Invalid video settings.");
+  if (!supports(form)) throw Error("Invalid video settings.");
+  const hasLength = !!nearestResolution(model, resolution);
   const ideas = form.prompt
     .split(/\n\s*\n/)
     .map((s) => s.trim())
@@ -63,20 +62,21 @@ export function createJobs(form, account) {
       state: "Queued",
       prompt,
       model,
-      duration,
+      ...(hasLength ? { duration, resolution } : {}),
       aspect_ratio,
-      resolution,
       title,
       ...(form.auto ? publishing({ ...form, title, when }, account) : {}),
     };
   });
 }
 
-export function createEdit(form, source) {
-  if (!source?.local || !(source.duration > 0 && source.duration <= 8.7))
-    throw Error("Choose a saved video up to 8.7 seconds long.");
-  if (form.model !== "grok-imagine-video" || !form.prompt?.trim())
+export function createEdit(form, original) {
+  const maxSeconds = modelInfo(form.model)?.editSeconds;
+  if (!maxSeconds || !form.prompt?.trim())
     throw Error("Select an editing model and describe your changes.");
+  const source = original && withoutGuesses(original);
+  if (!source?.local || !(source.duration > 0 && source.duration <= maxSeconds))
+    throw Error(`Choose a saved video up to ${maxSeconds} seconds long.`);
   return {
     id: randomUUID(),
     sourceId: source.id,
@@ -87,6 +87,6 @@ export function createEdit(form, source) {
     model: form.model,
     duration: source.duration,
     aspect_ratio: source.aspect_ratio,
-    resolution: source.resolution === "1080p" ? "720p" : source.resolution,
+    resolution: nearestResolution(form.model, source.resolution),
   };
 }

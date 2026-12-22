@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Clip } from "./clip-player";
+import { usd } from "./spending";
 import { ClipDownload, stateLabel, type Job } from "./video-job";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -75,6 +76,7 @@ function VideoCard({
     job.channelName,
     job.channelName && job.visibility,
     job.when && time(job.when),
+    job.cost !== undefined && usd(job.cost) + " charged",
   ];
   return (
     <article className="video-card" data-expanded={expanded}>

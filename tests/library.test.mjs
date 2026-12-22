@@ -18,6 +18,8 @@ const job = {
   duration: 8,
   aspect_ratio: "1080:1351",
   resolution: "720p",
+  cost: 0.42,
+  costSource: "grok",
   image: "image/png",
   chatId: "chat",
   local: true,
