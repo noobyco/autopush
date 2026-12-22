@@ -2,6 +2,83 @@
 
 Guidelines for agents working in the **AutoPush** repository.
 
+## Keep this file current (mandatory)
+
+Update `AGENTS.md` in the same change whenever you:
+
+- add, rename, move or remove a file or module listed in the code map
+- change a command, environment variable, branch or release step
+- change how the app and the backend talk to each other
+- add a shared component or a UI rule
+- learn something that cost you time and that the code does not show
+
+Rules for editing it:
+
+- Correct or delete a line that is wrong. Do not add a second line that contradicts it.
+- Write only facts you checked. Keep each one to a line or two, and link to the code or `README.md` instead of copying it.
+- This repository is public. Never add secrets, personal data or details of an unfixed security problem.
+- Before you finish a task, reread the sections that cover the files you changed. If nothing needs updating, say so in the pull request.
+
+The backend repository, [autopush-backend](https://github.com/noobyco/autopush-backend), has its own `AGENTS.md` with the same rule. A change to the API between them updates both files.
+
+## Code map
+
+AutoPush is an Electron app. The main process in `desktop/` owns all data, keys, files and network calls. The React interface in `src/` has no Node access.
+
+| Path | Purpose |
+| --- | --- |
+| `desktop/main.mjs` | Window, IPC actions, job queue, local state, cloud sync and sign in |
+| `desktop/preload.cjs` | The only bridge to the interface: `window.studio`, `window.appUpdates` and `window.dragClip` |
+| `desktop/providers.mjs` | Video generation, provider key checks and YouTube upload |
+| `desktop/accounts.mjs`, `desktop/jobs.mjs` | Provider and YouTube accounts, and building jobs |
+| `desktop/api.mjs` | Backend client for sign in, recovery and Google OAuth |
+| `desktop/cloud.mjs` | Storage through the backend, plus a local folder store for offline development |
+| `desktop/backup.mjs` | Backup and restore of the library, including merge rules |
+| `desktop/crypto.mjs`, `desktop/recovery.mjs` | Vault and clip encryption, password reset |
+| `desktop/downloads.mjs`, `desktop/sync-timer.mjs` | Background clip downloads and sync timing |
+| `desktop/updates.mjs` | In-app updater |
+| `src/main.tsx` | Main interface: Studio, Library, Editor and dialogs |
+| `src/status-panel.tsx`, `src/model-picker.tsx`, `src/clip-player.tsx` | Right side panel, model picker and player |
+| `src/preferences.tsx`, `src/general-settings.tsx`, `src/connection-settings.tsx` | Settings pages |
+| `src/app-updates.tsx` | Update badge, popover and About page |
+| `src/components/ui/` | Shared components. Reuse these before writing a new one |
+| `src/index.css`, `src/themes.json`, `src/studio.css` | Theme tokens, themes and layout |
+| `pages/` | Public website and the Linux install script |
+
+How data moves:
+
+- The interface calls `window.studio.call(action, value)`. The main process answers and sends full snapshots on the `update` channel.
+- The app opens at once and restores the library in the background. Actions not listed in `IMMEDIATE_ACTIONS` wait for that restore.
+- Local state is `studio.json`, with videos in `clips/`, both in Electron's `userData` folder. Provider keys and YouTube tokens stay on the computer and are never uploaded.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm ci` | Install. Node 24 or later |
+| `npm start` | Build and open the app |
+| `npm test` | Offline tests |
+| `npm run build` | Type check and build the interface |
+| `npm run smoke` | Drive the real app with mocked network calls. Needs a display and FFmpeg |
+| `npm run package` | Build an unsigned app for this computer in `out/` |
+
+- Set `AUTOPUSH_API_URL` in `.env` to use a backend during development. Without it, the app uses a local folder store.
+- Launch Electron with a temporary `--user-data-dir` when testing, so that you never touch a real library.
+
+## Branches and releases
+
+- Branch from `dev` and open pull requests into `dev`.
+- A push to `master` that changes `pages/` publishes the website.
+- A `v*` tag builds and publishes the installers. See `.github/workflows/release.yml`.
+
+## Rules the code does not show
+
+- Installed copies update when their owner chooses, so older versions stay in use. Changes to the backend API, vault format or clip format must keep released versions working.
+- Never delete a video that has no cloud copy without asking the user.
+- Keep vault encryption settings unchanged unless every released version can still open the vault.
+- Never put a secret in the app. It ships only the public backend URL.
+- Validate everything that comes from the interface, the cloud vault or a provider before using it.
+
 ## Mandatory UI Theme Rule
 
 **On every UI modification (new component, edit, refactor, or fix), verify that every touched component strictly follows the user's selected theme.**
