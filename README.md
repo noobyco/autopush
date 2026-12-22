@@ -48,9 +48,10 @@ Sign in at the bottom of the chat sidebar. AutoPush encrypts your chat history, 
 - **Create account** calls `POST /auth/register`, creates your encrypted vault, emails a welcome message from `admin@moinuddin.site`, and returns a 30-day per-user session token stored in the OS keyring (`safeStorage`).
 - **Sign in** calls `POST /auth/login`, verifies your password, issues a fresh session token, and restores your chats, saved prompts and job history. Videos in cloud storage then download in the background, one at a time, while you work. Use the same email and password on every computer.
 - **Forgot password** calls `POST /auth/recover` to email a 30-minute reset code and steps, then `POST /auth/reset` sets a new password and emails confirmation (without including the plaintext password). Cloud videos stay; the old password stops working.
-- **Sign out** deletes local videos, chats, saved prompts, the session token, and connected Grok/YouTube copies from this computer. Sign in again to restore the library from cloud storage. Reconnect Grok and YouTube on that computer.
+- **Sign out** deletes local videos, chats, saved prompts, the session token, and connected Grok/YouTube copies from this computer. Sign in again to restore the library from cloud storage. Reconnect Grok and YouTube on that computer. If any video on this computer has no confirmed cloud copy, AutoPush first tries to back it up, then asks before deleting it.
 - AutoPush opens immediately and restores your library in the background. Videos missing from this computer follow one at a time. Until a video arrives it cannot be played, edited or uploaded. If a download fails, choose **Restore from cloud** to try again.
 - Sync runs shortly after local changes, or within 30 seconds for draft text. Each video is uploaded once. Videos backed up by older versions are replaced with encrypted copies on the next sync from a computer that has them. Update AutoPush on every computer: older versions cannot play encrypted backups. Use **Restore from cloud** if you need to restore/push immediately.
+- Cloud storage is limited per account. The backend sets the limit, and the status panel shows how much is used. When a video does not fit, chats, prompts and smaller videos still sync, and AutoPush shows how many videos exist only on this computer. Delete videos to free space. Waiting videos are retried on the next sync after space is freed or the limit is raised.
 
 ### Backend configuration (production)
 
@@ -69,7 +70,7 @@ All third-party secrets (`UPLOADTHING_TOKEN`, `RESEND_API_KEY`, `AUTOPUSH_MAIL_F
 
 ## Data and performance
 
-One renderer and one sequential worker in the main process. Videos stream between disk and the APIs. The library initially renders 30 entries and loads video sources as they enter view. Use Show file to locate MP4s. Deleting a job removes its local copy only.
+One renderer and one sequential worker in the main process. Videos stream between disk and the APIs. The library initially renders 30 entries and loads video sources as they enter view. Use Show file to locate MP4s. Deleting a job removes its local copy and, when you are signed in, its cloud copy. YouTube uploads stay online.
 
 Prompts, job history, temporary first frames, resumable session URLs and MP4s are local files under Electron userData and, when you are signed in, an encrypted UploadThing backup. Protect this folder and your AutoPush password. API credentials use Electron safeStorage. On Hyprland, AutoPush selects GNOME libsecret. If the keyring is unavailable, unlock it and restart AutoPush before adding accounts. The environment key remains available until removed from the launching environment.
 

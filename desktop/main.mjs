@@ -49,6 +49,7 @@ import {
   sessionRecord,
 } from "./backup.mjs";
 import { createDownloads } from "./downloads.mjs";
+import { createStorage, isUnsaved, signOutLoss } from "./storage.mjs";
 import { unpackVault } from "./crypto.mjs";
 import { completeReset, requestReset } from "./recovery.mjs";
 import { mailConfig, sendMail, welcomeMessage } from "./mail.mjs";
@@ -148,6 +149,7 @@ async function start() {
     // Videos of one account must never be written for another, or signed out.
     if (accounts.cloud?.email !== previous) {
       downloads.stop();
+      storage = createStorage();
     }
   }
   const SAFE_JOB_ID =
@@ -237,6 +239,7 @@ async function start() {
   let revision = 0;
   let wipedRevision = 0;
   let clipIds = new Map();
+  let storage = createStorage();
   const downloads = createDownloads({
     fetchClip: (id) =>
       fetchClip(store, accounts.cloud, id, clipIds.get(id)),
@@ -333,6 +336,34 @@ async function start() {
     const clip = inputClip(job);
     return !!clip && downloadState(clip) === "pending";
   }
+  // Usage is only informative: a failed request keeps the last known numbers.
+  async function refreshUsage() {
+    const current = storage;
+    const before = current.usage;
+    if (!accounts.cloud || !store.usage) {
+      return;
+    }
+    try {
+      const usage = await store.usage();
+      // A backup that finished meanwhile has reported newer numbers.
+      if (current.usage === before) {
+        current.usage = usage;
+        sendUpdate();
+      }
+    } catch (error) {
+      console.warn("Could not read storage usage:", error.message);
+    }
+  }
+  function storageSnapshot() {
+    const unsaved = accounts.cloud
+      ? jobs.filter((job) => isUnsaved(storage, job, path))
+      : [];
+    return {
+      storage: storage.usage,
+      unsaved: unsaved.length,
+      cloudFull: unsaved.some((job) => storage.waiting.has(job.id)),
+    };
+  }
   const grokChecks = new Map();
   const providerChecks = new Map();
   const providerKey = (provider, id) => (id ? `${provider}:${id}` : "");
@@ -353,6 +384,7 @@ async function start() {
     syncError,
     restoring,
     restored: revision,
+    ...storageSnapshot(),
     chats: state.chats,
     saved: state.saved,
     activeChat: state.activeChat,
@@ -418,6 +450,8 @@ async function start() {
     revision++;
     restoreNeeded = false;
     clipIds = restored.clips;
+    storage.backedUp = restored.backedUp;
+    void refreshUsage();
     void downloads.start(
       jobs
         .filter((job) => job.local && !existsSync(path(job)))
@@ -503,7 +537,7 @@ async function start() {
         await pullLibrary();
       }
       const cloud = accounts.cloud;
-      const pushed = await pushBackup(store, accounts, state, path);
+      const pushed = await pushBackup(store, accounts, state, path, storage);
       if (
         pushed &&
         accounts.cloud === cloud &&
@@ -894,10 +928,12 @@ async function start() {
         rmSync(path(j) + ".part", { force: true });
         // Remove the job before waiting, so a download cannot write it again.
         jobs.splice(jobs.indexOf(j), 1);
-        if (store.ready && accounts.cloud)
+        if (store.ready && accounts.cloud) {
           await store
             .remove(clipKey(accounts.cloud.email, j.id))
             .catch(() => {});
+          void refreshUsage();
+        }
         break;
       case "workspace": {
         if (typeof v?.restored === "number" && v.restored !== revision) {
@@ -1024,17 +1060,26 @@ async function start() {
         }
         break;
       }
-      case "logout":
-        // Signing out wipes local data, so send any draft still waiting to sync.
-        if (syncTimer.pending() || backupPending) {
+      case "logout": {
+        // The last backup can end an expired session, which resets `storage`.
+        const current = storage;
+        const loss = () => signOutLoss(current, jobs, path, v?.discard);
+        // Signing out wipes local data, so send anything still waiting to sync.
+        if (syncTimer.pending() || backupPending || loss()) {
           await syncIdle();
           syncTimer.cancel();
           await backupNow();
+        }
+        // Refused: the caller has to accept losing this many videos.
+        const discard = loss();
+        if (discard) {
+          return { ...snapshot(), discard };
         }
         wipeLocalLibrary();
         setAccounts(profiles({}));
         syncError = "";
         break;
+      }
       case "recover":
         if (api.ready) await api.recover(v.email);
         else await requestReset(store, v.email);
@@ -1081,6 +1126,7 @@ async function start() {
           await saveProfilePhoto(store, cloud, photo);
           if (accounts.cloud === cloud)
             setAccounts({ ...accounts, cloud: { ...cloud, photo } });
+          void refreshUsage();
         } finally {
           finishSync();
         }

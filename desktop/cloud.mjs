@@ -233,6 +233,13 @@ export function uploadthingStore(token) {
   };
 }
 
+function usageFrom(json) {
+  const { used, limit } = json || {};
+  return Number.isFinite(used) && Number.isFinite(limit)
+    ? { used, limit }
+    : null;
+}
+
 export function remoteStore(baseUrl, getToken = () => "") {
   const clean = String(baseUrl || "").trim().replace(/\/+$/, "");
   if (!clean) return { ready: false, kind: "remote" };
@@ -243,9 +250,12 @@ export function remoteStore(baseUrl, getToken = () => "") {
       ...extra,
     };
   }
-  function httpError(message, status) {
-    const err = Error(message);
-    err.status = status;
+  async function responseError(res, message) {
+    const json = await res.json().catch(() => ({}));
+    const err = Error(json.error || `${message} (${res.status}).`);
+    err.status = res.status;
+    err.code = json.code;
+    err.usage = usageFrom(json);
     return err;
   }
   return {
@@ -265,12 +275,10 @@ export function remoteStore(baseUrl, getToken = () => "") {
         },
       );
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        throw httpError(
-          json.error || `Could not upload backup (${res.status}).`,
-          res.status,
-        );
+        throw await responseError(res, "Could not upload backup");
       }
+      const json = await res.json().catch(() => ({}));
+      return usageFrom(json.usage);
     },
     async get(id) {
       const res = await fetch(
@@ -283,11 +291,7 @@ export function remoteStore(baseUrl, getToken = () => "") {
       );
       if (res.status === 404) return null;
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        throw httpError(
-          json.error || `Could not download backup (${res.status}).`,
-          res.status,
-        );
+        throw await responseError(res, "Could not download backup");
       }
       return Buffer.from(await res.arrayBuffer());
     },
@@ -301,14 +305,23 @@ export function remoteStore(baseUrl, getToken = () => "") {
         },
       );
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        throw httpError(
-          json.error || `Could not list backups (${res.status}).`,
-          res.status,
-        );
+        throw await responseError(res, "Could not list backups");
       }
       const json = await res.json();
       return json.files || [];
+    },
+    // Null if the backend does not report usage.
+    async usage() {
+      const res = await fetch(`${clean}/storage/usage`, {
+        method: "GET",
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        throw await responseError(res, "Could not read storage usage");
+      }
+      return usageFrom(await res.json());
     },
     async remove(id) {
       await fetch(`${clean}/storage/object/${encodeURIComponent(id)}`, {

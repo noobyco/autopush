@@ -17,6 +17,12 @@ import {
   providerIcon,
   providerTitle,
 } from "./model-picker";
+import {
+  cloudFullNote,
+  fmtBytes,
+  storageLevel,
+  type StorageUsage,
+} from "./storage-usage";
 
 type StatusJob = {
   id: string;
@@ -42,12 +48,6 @@ const modelRates: Record<string, Record<string, number>> = {
   "grok-imagine-video": { "480p": 0.08, "720p": 0.14, "1080p": 0.25 },
 };
 
-function fmtBytes(bytes: number) {
-  if (!bytes || !Number.isFinite(bytes)) return "0 GB";
-  const gb = bytes / 1024 ** 3;
-  return gb >= 100 ? `${Math.round(gb)} GB` : `${gb.toFixed(gb >= 10 ? 1 : 2)} GB`;
-}
-
 function estimateCost(j: StatusJob) {
   const rate =
     modelRates[j.model]?.[j.resolution] ?? modelRates[grokModel]["720p"];
@@ -68,6 +68,9 @@ export function StatusPanel({
   ltxConnected = false,
   ltxLabel,
   channelName,
+  storage,
+  unsaved = 0,
+  cloudFull = false,
   jobs,
   onOpenProviders,
   onOpenAccounts,
@@ -87,6 +90,9 @@ export function StatusPanel({
   ltxConnected?: boolean;
   ltxLabel?: string;
   channelName?: string;
+  storage?: StorageUsage | null;
+  unsaved?: number;
+  cloudFull?: boolean;
   jobs: StatusJob[];
   onOpenProviders: () => void;
   onOpenAccounts: () => void;
@@ -158,6 +164,10 @@ export function StatusPanel({
   const budgetRef = 10; // Soft reference scale for the progress bar
   const usagePct = Math.min(100, Math.round((spent / budgetRef) * 100));
   const hasUsage = usageJobs.length > 0;
+
+  const level = storage && storageLevel(storage);
+  const storageText =
+    storage && `${fmtBytes(storage.used)} / ${fmtBytes(storage.limit)}`;
 
   const memPct = stats?.memTotal
     ? Math.min(100, Math.round((stats.memUsed / stats.memTotal) * 100))
@@ -325,7 +335,35 @@ export function StatusPanel({
           </div>
         )}
 
-        {/* Section 6: System Resources */}
+        {/* Section 6: Cloud Storage */}
+        {level && storageText && (
+          <div className="status-section">
+            <div className="status-bar-row">
+              <span className="status-bar-label">Storage</span>
+              <span
+                className="status-track"
+                role="meter"
+                aria-label="Cloud storage used"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(level.percent)}
+                aria-valuetext={storageText}
+              >
+                <span
+                  className="status-fill"
+                  data-tone={level.tone}
+                  style={{ width: `${level.percent}%` }}
+                />
+              </span>
+              <span className="status-bar-value">{storageText}</span>
+            </div>
+            <span className="status-sub">
+              {cloudFull ? cloudFullNote(unsaved) : `${fmtBytes(level.left)} left`}
+            </span>
+          </div>
+        )}
+
+        {/* Section 7: System Resources */}
         {stats && (
           <div className="status-section status-sys">
             <div className="status-bar-row">
