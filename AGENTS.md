@@ -38,7 +38,9 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `desktop/storage.mjs` | Cloud usage, which videos are not backed up, and what signing out would delete |
 | `desktop/downloads.mjs`, `desktop/sync-timer.mjs` | Background clip downloads and sync timing |
 | `desktop/updates.mjs` | In-app updater |
-| `src/main.tsx` | Main interface: Studio, Library, Editor and dialogs |
+| `src/main.tsx` | App shell (sidebar, header, tabs), Studio and dialogs |
+| `src/library-view.tsx`, `src/editor-view.tsx` | Library and Editor tabs, each with its own CSS file |
+| `src/video-job.tsx` | Job type, state labels and video placeholders shared by all tabs |
 | `src/status-panel.tsx`, `src/model-picker.tsx`, `src/clip-player.tsx` | Right side panel, model picker and player |
 | `src/storage-usage.ts` | Texts and levels for the storage bar and sign out warning |
 | `src/dot-field.tsx` | Dot animation for videos that are generating or downloading |
@@ -96,6 +98,11 @@ How data moves:
 - Check both **dark** and **light** theme modes (plus custom themes like Omarchy and C Matrix) so text contrast and borders remain legible.
 - Respect `html[data-motion="reduced"]` for any new CSS transitions or animations.
 - Only keep hardcoded colors for fixed third-party brand logos or artwork backing that must not invert.
+
+## Tab layout
+
+- Studio, Library and Editor share one sidebar, header and side panel from `src/main.tsx`. A tab fills only the area between them, so nothing around it moves when the user switches.
+- Put a new tab in its own file. Do not add page titles or navigation bars inside a tab.
 
 ## Mandatory dropdown style — T3 Code Select
 
