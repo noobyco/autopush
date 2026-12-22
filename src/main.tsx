@@ -33,6 +33,14 @@ import {
 } from "./video-job";
 import { LibraryView } from "./library-view";
 import { EditorView } from "./editor-view";
+import {
+  SetupFlow,
+  animateSetup,
+  isEarlier,
+  saveSetupStep,
+  savedSetupStep,
+  type SetupStep,
+} from "./setup-flow";
 import { useCallback, useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -45,7 +53,6 @@ import {
   Pencil,
   Archive,
   ArchiveRestore,
-  UsersRound,
   Check,
   Unlink,
   Clapperboard,
@@ -100,6 +107,7 @@ import "./index.css";
 import "./studio.css";
 import { Preferences, isSettings } from "./preferences";
 import mark from "./assets/logo.png";
+import { Mascot } from "./mascot";
 
 const ideas = [
   "A glowing crystal rocket launching from Mars, trailing a plume of golden fire into a star-filled sky. Cinematic wide shot, slow upward camera tilt.",
@@ -108,64 +116,6 @@ const ideas = [
   "A baker cracks a chocolate planet with a silver spoon. A galaxy of tiny glowing stars pours out. Macro lens, soft studio light, crisp ASMR sound.",
   "A glowing koi swims through the reflections on a neon city street at midnight. Low tracking shot, dreamy blue hour, return to the opening frame.",
 ];
-const welcomeMoves = [
-  "double-jump",
-  "laser",
-  "blue-flame",
-  "blink",
-  "wiggle-tilt",
-  "hop-float",
-] as const;
-function WelcomeLogo() {
-  const [move, setMove] = useState<string>("hop-float");
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setMove((prev) => {
-        const pool = welcomeMoves.filter((m) => m !== prev);
-        return pool[Math.floor(Math.random() * pool.length)];
-      });
-      setTick((n) => n + 1);
-    }, 5200);
-    return () => window.clearInterval(timer);
-  }, []);
-  return (
-    <button
-      type="button"
-      className={`welcome-logo move-${move}`}
-      aria-label="AutoPush logo"
-      onClick={() => {
-        setMove((prev) => {
-          const pool = welcomeMoves.filter((m) => m !== prev);
-          return pool[Math.floor(Math.random() * pool.length)];
-        });
-        setTick((n) => n + 1);
-      }}
-    >
-      <span className="welcome-logo-flame" aria-hidden="true" />
-      <span className="welcome-ground-fire" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-      </span>
-      <span className="welcome-logo-shadow" aria-hidden="true" />
-      <span className="welcome-logo-burst" aria-hidden="true">
-        <i />
-        <i />
-      </span>
-      <span className="welcome-logo-ring" aria-hidden="true" />
-      <span className="welcome-logo-rig" key={tick}>
-        <img className="welcome-logo-body" src={mark} alt="AutoPush" />
-        <span className="welcome-eye welcome-eye-left" aria-hidden="true" />
-        <span className="welcome-eye welcome-eye-right" aria-hidden="true" />
-        <span className="welcome-eye-glow welcome-eye-glow-left" aria-hidden="true" />
-        <span className="welcome-eye-glow welcome-eye-glow-right" aria-hidden="true" />
-        <span className="welcome-laser welcome-laser-left" aria-hidden="true" />
-        <span className="welcome-laser welcome-laser-right" aria-hidden="true" />
-      </span>
-    </button>
-  );
-}
 function pickGreeting(fullName?: string): [string, string] {
   const first = (fullName || "").trim().split(/\s+/)[0];
   const hour = new Date().getHours();
@@ -335,6 +285,21 @@ function Youtube() {
     </svg>
   );
 }
+const authText = {
+  signin: ["Sign in", "Welcome back. Sign in to restore your library."],
+  signup: [
+    "Create AutoPush account",
+    "Create an AutoPush account to keep videos and chats in the cloud.",
+  ],
+  forgot: [
+    "Forgot password",
+    "Enter the email for your AutoPush account. We will send reset steps.",
+  ],
+  reset: [
+    "Reset password",
+    "Enter the code from your email and choose a new password.",
+  ],
+};
 function SelectField({
   label,
   value,
@@ -1020,20 +985,51 @@ function App() {
     show();
     setTab(name);
   };
+  const [setup, setSetup] = useState<SetupStep | "loading" | "">(() =>
+    localStorage.getItem("onboarded") ? "" : "loading",
+  );
+  const [setupBack, setSetupBack] = useState(false);
+  const setupStep = useRef(setup);
+  setupStep.current = setup;
+  const afterAccount = useRef<SetupStep>("providers");
+  function openSetup(step: SetupStep | "") {
+    saveSetupStep(step || undefined);
+    if (setupStep.current === "account") {
+      afterAccount.current = "providers";
+    }
+    animateSetup(() => {
+      const from = setupStep.current;
+      setSetupBack(
+        !!step && !!from && from !== "loading" && isEarlier(step, from),
+      );
+      show();
+      setAuthPage("signup");
+      setSetup(step);
+    });
+  }
   useEffect(() => {
     const off = window.studio.subscribe(setData);
     window.studio.call("load").then((state) => {
       setData(state);
       adopt(state, true);
-      if (!localStorage.getItem("onboarded")) {
-        localStorage.setItem("onboarded", "1");
-        if (
+      if (setup === "loading") {
+        const saved = savedSetupStep();
+        const unused =
+          !state.cloud &&
+          !state.jobs.length &&
           !state.grok.length &&
-          true &&
-          !state.youtube.length
-        )
-          show("Get started");
+          !state.synthesia.length &&
+          !state.ltx.length &&
+          !state.youtube.length;
+        if (!saved && !unused) {
+          saveSetupStep();
+        }
+        setAuthPage("signup");
+        setSetup(saved || (unused ? "account" : ""));
       }
+    }).catch((e) => {
+      setSetup("");
+      setError(String(e).split("Error: ").pop()!);
     });
     return off;
   }, []);
@@ -1393,6 +1389,135 @@ function App() {
       Sign in to AutoPush
     </Button>
   ) : null;
+  function authForm(done: () => void) {
+    const openPage = (page: typeof authPage) => {
+      setError("");
+      setAuthPage(page);
+    };
+    const { action, value, label, working, next } = {
+      signin: {
+        action: "login",
+        value: { email: accountEmail, password },
+        label: "Sign in",
+        working: "Signing in…",
+        next: done,
+      },
+      signup: {
+        action: "register",
+        value: { email: accountEmail, password, name: nickname },
+        label: "Create AutoPush account",
+        working: "Creating account…",
+        next: done,
+      },
+      forgot: {
+        action: "recover",
+        value: { email: accountEmail },
+        label: "Email reset steps",
+        working: "Sending…",
+        next: () => openPage("reset"),
+      },
+      reset: {
+        action: "reset",
+        value: { email: accountEmail, code: resetCode, password },
+        label: "Set new password",
+        working: "Saving…",
+        next: done,
+      },
+    }[authPage];
+    return (
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && data.cloudReady) {
+            void call(action, value, next);
+          }
+        }}
+      >
+        <FieldGroup className="auth-form">
+          {authPage === "signup" && (
+            <Field>
+              <FieldLabel htmlFor="autopush-name">Name</FieldLabel>
+              <Input
+                id="autopush-name"
+                autoComplete="nickname"
+                value={nickname}
+                onChange={(e) => setNickname(e.target.value)}
+              />
+            </Field>
+          )}
+          <Field>
+            <FieldLabel htmlFor="autopush-email">Email</FieldLabel>
+            <Input
+              id="autopush-email"
+              type="email"
+              autoComplete="username"
+              value={accountEmail}
+              onChange={(e) => setAccountEmail(e.target.value)}
+            />
+          </Field>
+          {authPage === "reset" && (
+            <Field>
+              <FieldLabel htmlFor="autopush-code">Reset code</FieldLabel>
+              <Input
+                id="autopush-code"
+                autoComplete="one-time-code"
+                value={resetCode}
+                onChange={(e) => setResetCode(e.target.value)}
+              />
+            </Field>
+          )}
+          {authPage !== "forgot" && (
+            <SecretField
+              key={authPage}
+              id="autopush-password"
+              label={authPage === "reset" ? "New password" : "Password"}
+              autoComplete={
+                authPage === "signin" ? "current-password" : "new-password"
+              }
+              value={password}
+              onChange={setPassword}
+            />
+          )}
+          <Button type="submit" disabled={busy || !data.cloudReady}>
+            {pending === action ? working : label}
+          </Button>
+          {authPage === "signin" ? (
+            <>
+              <Separator />
+              <div className="auth-links">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => openPage("forgot")}
+                >
+                  Forgot password
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!data.cloudReady}
+                  onClick={() => openPage("signup")}
+                >
+                  Create AutoPush account
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => openPage("signin")}
+            >
+              {authPage === "signup"
+                ? "I already have an account"
+                : "Back to sign in"}
+            </Button>
+          )}
+        </FieldGroup>
+      </form>
+    );
+  }
   const connectionNotice = (
     <>
       {!data.secure && (
@@ -1527,6 +1652,108 @@ function App() {
       </div>
     ))
   );
+  if (setup === "loading") {
+    return <main className="setup" />;
+  }
+  if (setup) {
+    const [title, description] =
+      authPage === "signup"
+        ? [
+            "Welcome to AutoPush",
+            "Create an account to back up your videos, chats and prompts, and to publish to YouTube.",
+          ]
+        : authText[authPage];
+    const icon = (src: string, className?: string) => (
+      <img src={src} className={className} alt="" width="22" height="22" />
+    );
+    return (
+      <SetupFlow
+        step={setup}
+        back={setupBack}
+        onStep={openSetup}
+        onFinish={() => openSetup("")}
+        onProviderChange={resetConnectionForm}
+        notice={setup === "account" ? notice : connectionNotice}
+        account={{
+          page: authPage,
+          title,
+          description,
+          form: authForm(() => {
+            if (setupStep.current === "account") {
+              openSetup(afterAccount.current);
+            }
+          }),
+          connected: data.cloud?.email,
+          name: data.cloud?.name,
+          summary: data.cloud && (
+            <div className="account-summary">
+              <ProfileAvatar cloud={data.cloud} />
+              <div className="account-summary-meta">
+                <strong>{data.cloud.name}</strong>
+                <small>{data.cloud.email}</small>
+              </div>
+            </div>
+          ),
+        }}
+        providers={[
+          {
+            id: "grok",
+            name: "Grok",
+            icon: icon(grokIcon, "dark:invert"),
+            description: "Create and edit videos with xAI",
+            connected: grok && profileLabel(grok, "grok"),
+            form: grokForm,
+          },
+          {
+            id: "synthesia",
+            name: "Synthesia",
+            icon: icon(synthesiaIcon),
+            description: "Avatar videos",
+            connected: synthesia?.name,
+            form: apiKeyForm("synthesia", "Synthesia"),
+          },
+          {
+            id: "ltx",
+            name: "LTX",
+            icon: icon(ltxIcon),
+            description: "Text-to-video clips",
+            connected: ltx?.name,
+            form: apiKeyForm("ltx", "LTX"),
+          },
+        ]}
+        youtube={{
+          icon: <Youtube />,
+          connected: channel?.name,
+          description:
+            data.googleRequiresSession && !data.cloud
+              ? "Connecting a channel needs an AutoPush account. Sign in first, then come back to this step."
+              : "Connect your channel to upload videos from AutoPush. Google opens in your browser.",
+          action: !data.googleReady ? (
+            googleUnavailable
+          ) : data.googleRequiresSession && !data.cloud ? (
+            <Button
+              type="button"
+              onClick={() => {
+                openSetup("account");
+                afterAccount.current = "youtube";
+              }}
+            >
+              Create account or sign in
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              disabled={busy || !data.secure}
+              onClick={() => call("connect", { term })}
+            >
+              <Youtube />
+              {connecting ? "Waiting for Google…" : "Connect YouTube"}
+            </Button>
+          ),
+        }}
+      />
+    );
+  }
   return (
     <>
       <main
@@ -1899,7 +2126,7 @@ function App() {
                     <div className="thread">
                       {thread.length === 0 ? (
                         <div className="welcome">
-                          <WelcomeLogo />
+                          <Mascot />
                           <h1>{greeting[0]}</h1>
                           <p>{greeting[1]}</p>
                           {preferences.suggestions && <div className="inspire">
@@ -2238,11 +2465,9 @@ function App() {
           className={
             modal === "Chat history"
               ? "history-drawer"
-              : modal === "Get started"
-                ? "accounts"
-                : modal === "AutoPush account"
-                  ? "auth"
-                  : undefined
+              : modal === "AutoPush account"
+                ? "auth"
+                : undefined
           }
         >
           <DialogHeader
@@ -2256,12 +2481,7 @@ function App() {
               {modal === "AutoPush account"
                 ? data.cloud
                   ? "Your account"
-                  : {
-                      signin: "Sign in",
-                      signup: "Create AutoPush account",
-                      forgot: "Forgot password",
-                      reset: "Reset password",
-                    }[authPage]
+                  : authText[authPage][0]
                 : modal}
             </DialogTitle>
             <DialogDescription
@@ -2271,9 +2491,7 @@ function App() {
                   : undefined
               }
             >
-              {modal === "Get started"
-                ? "Connect a video provider to start creating, or add an account for cloud backup and publishing."
-                : modal === "Chat history"
+              {modal === "Chat history"
                   ? "Open, rename, or archive previous conversations."
                   : modal === "AutoPush account"
                     ? "Sign in with email and password, create an account, or reset a forgotten password."
@@ -2285,18 +2503,6 @@ function App() {
             </DialogDescription>
           </DialogHeader>
           {modal === "Chat history" && sidebar}
-          {modal === "Get started" && (
-            <div className="add-accounts">
-              <Button onClick={() => go("Providers")}>
-                <Plus />
-                Add provider
-              </Button>
-              <Button variant="outline" onClick={() => go("Accounts")}>
-                <UsersRound />
-                Add account
-              </Button>
-            </div>
-          )}
           {modal === "AutoPush account" && (
             <FieldGroup className="auth-form">
               {data.cloud ? (
@@ -2357,13 +2563,7 @@ function App() {
                   <div className="auth-hero">
                     <img src={mark} width={56} height={56} alt="" />
                     <p>
-                      {authPage === "signin"
-                        ? "Welcome back. Sign in to restore your library."
-                        : authPage === "signup"
-                          ? "Create an AutoPush account to keep videos and chats in the cloud."
-                          : authPage === "forgot"
-                            ? "Enter the email for your AutoPush account. We will send reset steps."
-                            : "Enter the code from your email and choose a new password."}
+                      {authText[authPage][1]}
                     </p>
                     {error && (
                       <p className="error auth-error" role="alert">
@@ -2371,174 +2571,7 @@ function App() {
                       </p>
                     )}
                   </div>
-                  {authPage === "signup" && (
-                    <Field>
-                      <FieldLabel htmlFor="autopush-name">Name</FieldLabel>
-                      <Input
-                        id="autopush-name"
-                        autoComplete="nickname"
-                        value={nickname}
-                        onChange={(e) => setNickname(e.target.value)}
-                      />
-                    </Field>
-                  )}
-                  <Field>
-                    <FieldLabel htmlFor="autopush-email">Email</FieldLabel>
-                    <Input
-                      id="autopush-email"
-                      type="email"
-                      autoComplete="username"
-                      value={accountEmail}
-                      onChange={(e) => setAccountEmail(e.target.value)}
-                    />
-                  </Field>
-                  {authPage === "reset" && (
-                    <Field>
-                      <FieldLabel htmlFor="autopush-code">
-                        Reset code
-                      </FieldLabel>
-                      <Input
-                        id="autopush-code"
-                        autoComplete="one-time-code"
-                        value={resetCode}
-                        onChange={(e) => setResetCode(e.target.value)}
-                      />
-                    </Field>
-                  )}
-                  {authPage !== "forgot" && (
-                    <SecretField
-                      key={authPage}
-                      id="autopush-password"
-                      label={authPage === "reset" ? "New password" : "Password"}
-                      autoComplete={
-                        authPage === "signin"
-                          ? "current-password"
-                          : "new-password"
-                      }
-                      value={password}
-                      onChange={setPassword}
-                    />
-                  )}
-                  {authPage === "signin" && (
-                    <>
-                      <Button
-                        disabled={busy || !data.cloudReady}
-                        onClick={() =>
-                          call("login", { email: accountEmail, password }, () =>
-                            show(),
-                          )
-                        }
-                      >
-                        {pending === "login" ? "Signing in…" : "Sign in"}
-                      </Button>
-                      <Separator />
-                      <div className="auth-links">
-                        <Button
-                          variant="ghost"
-                          onClick={() => {
-                            setError("");
-                            setAuthPage("forgot");
-                          }}
-                        >
-                          Forgot password
-                        </Button>
-                        <Button
-                          variant="outline"
-                          disabled={!data.cloudReady}
-                          onClick={() => {
-                            setError("");
-                            setAuthPage("signup");
-                          }}
-                        >
-                          Create AutoPush account
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                  {authPage === "signup" && (
-                    <>
-                      <Button
-                        disabled={busy || !data.cloudReady}
-                        onClick={() =>
-                          call(
-                            "register",
-                            {
-                              email: accountEmail,
-                              password,
-                              name: nickname,
-                            },
-                            () => show(),
-                          )
-                        }
-                      >
-                        {pending === "register"
-                          ? "Creating account…"
-                          : "Create AutoPush account"}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setError("");
-                          setAuthPage("signin");
-                        }}
-                      >
-                        Back to sign in
-                      </Button>
-                    </>
-                  )}
-                  {authPage === "forgot" && (
-                    <>
-                      <Button
-                        disabled={busy || !data.cloudReady}
-                        onClick={() =>
-                          call("recover", { email: accountEmail }, () => {
-                            setError("");
-                            setAuthPage("reset");
-                          })
-                        }
-                      >
-                        Email reset steps
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setError("");
-                          setAuthPage("signin");
-                        }}
-                      >
-                        Back to sign in
-                      </Button>
-                    </>
-                  )}
-                  {authPage === "reset" && (
-                    <>
-                      <Button
-                        disabled={busy || !data.cloudReady}
-                        onClick={() =>
-                          call(
-                            "reset",
-                            {
-                              email: accountEmail,
-                              code: resetCode,
-                              password,
-                            },
-                            () => show(),
-                          )
-                        }
-                      >
-                        Set new password
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setError("");
-                          setAuthPage("signin");
-                        }}
-                      >
-                        Back to sign in
-                      </Button>
-                    </>
-                  )}
+                  {authForm(() => show())}
                 </>
               )}
             </FieldGroup>

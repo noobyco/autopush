@@ -5,7 +5,7 @@ An Electron desktop studio for making Grok videos and publishing YouTube Shorts.
 ## Start
 
 1. Run `npm ci` and `npm start` with Node 24 or later, or launch the packaged AutoPush executable.
-2. Open **Accounts → Add Grok**, paste an [xAI API key](https://console.x.ai/) and choose **Connect Grok** or launch with `XAI_API_KEY` in the environment. Generation uses paid API credits.
+2. On a new install, the setup asks for an AutoPush account, a video provider and YouTube. You can skip each step or go straight to Studio. To add Grok later, open **My settings → Providers**, paste an [xAI API key](https://console.x.ai/) and choose **Connect Grok** or launch with `XAI_API_KEY` in the environment. Generation uses paid API credits.
 3. Enter a prompt, choose a format and confirm the estimate. Start with 9:16 for Shorts. Press Enter to review your request. Shift + Enter adds a line. Play results in Studio or Library.
 4. Choose **Accounts → Add YouTube**, choose your channel in the browser, and approve access. Leave auto-upload off to review first.
 
