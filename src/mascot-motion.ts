@@ -1,3 +1,4 @@
+import { clamp, sample, Spring, type Key } from "./keyframes.ts";
 import { LOGO_YAW } from "./mascot-body.ts";
 
 // One unit is the width of the logo. The mascot stands on y = 0 and y points up.
@@ -33,9 +34,6 @@ const rest = {
 export type Pose = typeof rest;
 type Channel = keyof Pose;
 const channels = Object.keys(rest) as Channel[];
-
-type Ease = "in" | "out" | "both";
-type Key = [time: number, value: number, ease?: Ease];
 
 export type Effect =
   | "ring"
@@ -649,25 +647,6 @@ export type MoveName = keyof typeof moves;
 
 const tricks: MoveName[] = ["jump", "laser", "power", "dash", "melt", "adore"];
 
-const eases = {
-  in: (t: number) => t * t,
-  out: (t: number) => 1 - (1 - t) ** 2,
-  both: (t: number) => t * t * (3 - 2 * t),
-};
-
-function sample(keys: Key[], time: number) {
-  const next = keys.findIndex((key) => key[0] > time);
-  if (next < 0) {
-    return keys[keys.length - 1][1];
-  }
-  if (!next) {
-    return keys[0][1];
-  }
-  const [from, start] = keys[next - 1];
-  const [to, end, ease = "both"] = keys[next];
-  return start + (end - start) * eases[ease]((time - from) / (to - from));
-}
-
 export function samplePose(name: MoveName, time: number): Pose {
   const pose = { ...rest };
   const tracks: Move["tracks"] = moves[name].tracks;
@@ -680,24 +659,6 @@ export function samplePose(name: MoveName, time: number): Pose {
   return pose;
 }
 
-class Spring {
-  value = 0;
-  speed = 0;
-  stiffness: number;
-  damping: number;
-  constructor(stiffness: number, damping: number) {
-    this.stiffness = stiffness;
-    this.damping = damping;
-  }
-  step(target: number, dt: number) {
-    this.speed +=
-      ((target - this.value) * this.stiffness - this.speed * this.damping) * dt;
-    this.value += this.speed * dt;
-  }
-}
-
-const clamp = (value: number, limit: number) =>
-  Math.max(-limit, Math.min(limit, value));
 const STEP = 1 / 120;
 
 export function createMotion(

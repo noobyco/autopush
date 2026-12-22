@@ -1,0 +1,21 @@
+.walking-pet {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  /* Above the app and below dialogs and menus. */
+  z-index: 40;
+  pointer-events: none;
+}
+.pet-preview {
+  display: block;
+  position: relative;
+  aspect-ratio: 1.7;
+  overflow: hidden;
+}
+/* The canvas is wider than the preview, so the pet looks larger. */
+.pet-preview canvas {
+  position: absolute;
+  bottom: 0;
+  left: -22.5%;
+  width: 145%;
+}

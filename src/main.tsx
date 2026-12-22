@@ -106,6 +106,8 @@ import {
 import "./index.css";
 import "./studio.css";
 import { Preferences, isSettings } from "./preferences";
+import { LabSettings, useLab } from "./lab-settings";
+import { WalkingPet } from "./pets";
 import mark from "./assets/logo.png";
 import { Mascot } from "./mascot";
 
@@ -394,6 +396,7 @@ function SecretField({
 }
 function App() {
   const general = useGeneral();
+  const lab = useLab();
   const preferences = general.values;
   const updates = useUpdates(preferences.automatic);
   const sendWithEnter = preferences.send === "enter";
@@ -1917,6 +1920,8 @@ function App() {
               />
             ) : tab === "Saved prompts" ? (
               <section className="settings">{savedList}</section>
+            ) : tab === "Lab" ? (
+              <LabSettings {...lab} />
             ) : tab === "About AutoPush" ? (
               <About status={updates} />
             ) : (
@@ -2630,6 +2635,7 @@ function App() {
           {modal && modal !== "AutoPush account" && notice}
         </DialogContent>
       </Dialog>
+      {lab.values.pets && <WalkingPet name={lab.values.pet} />}
     </>
   );
 }

@@ -1,0 +1,65 @@
+.lab-intro {
+  margin-top: -14px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.pet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.pet-grid button.pet-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--card-foreground);
+  text-align: left;
+  white-space: normal;
+}
+.pet-grid button.pet-tile:hover {
+  border-color: var(--muted-foreground);
+}
+.pet-grid button.pet-tile[aria-pressed="true"] {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.pet-grid button.pet-tile:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pet-tile .pet-preview {
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--primary) 7%, var(--muted));
+}
+.pet-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 12px;
+}
+.pet-tile-text strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.pet-tile-text svg {
+  color: var(--primary);
+}
+.pet-tile-text small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
