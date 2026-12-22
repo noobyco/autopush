@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
+  FlaskConical,
   Info,
   ChevronRight,
   Palette,
@@ -338,6 +339,12 @@ const sections = [
   ["Providers", Plug, "grok synthesia ltx api models", "Connections"],
   ["Accounts", UsersRound, "youtube sign in channel cloud", "Connections"],
   ["Saved prompts", Bookmark, "favorites bookmarks", "Workspace"],
+  [
+    "Lab",
+    FlaskConical,
+    "experimental experiments beta labs pets cat turtle crocodile hamster panda rabbit",
+    "System",
+  ],
   [
     "About AutoPush",
     Info,

@@ -19,7 +19,7 @@ export function TooltipButton({
           <Tooltip.Content
             side={tooltipSide}
             sideOffset={6}
-            className="app-tooltip pointer-events-none z-[100] rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md ring-1 ring-border"
+            className="app-tooltip pointer-events-none z-[100] max-w-72 rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md ring-1 ring-border"
           >
             {tooltip}
           </Tooltip.Content>

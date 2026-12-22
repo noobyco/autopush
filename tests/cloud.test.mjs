@@ -18,7 +18,12 @@ import {
   ownerId,
   uploadName,
 } from "../desktop/cloud.mjs";
-import { createBackup, pullBackup, pushBackup } from "../desktop/backup.mjs";
+import {
+  createBackup,
+  fetchClip,
+  pullBackup,
+  pushBackup,
+} from "../desktop/backup.mjs";
 import { grokProfile, profiles } from "../desktop/accounts.mjs";
 
 test("UploadThing file names group each account under a folder", () => {
@@ -76,7 +81,6 @@ test("directory cloud restores chats, prompts, accounts and clips", async () => 
     join(clips, j.id + ".mp4"),
   );
   assert.ok(await store.get(clipKey(cloud.email, job.id)));
-  const empty = mkdtempSync(join(tmpdir(), "ap-empty-"));
   const restored = await pullBackup(
     store,
     "super-secret",
@@ -84,14 +88,20 @@ test("directory cloud restores chats, prompts, accounts and clips", async () => 
     "",
     profiles({}),
     { jobs: [] },
-    (j) => join(empty, j.id + ".mp4"),
-    (j, bytes) => writeFileSync(join(empty, j.id + ".mp4"), bytes),
   );
   assert.equal(restored.accounts.cloud.name, "Md Moinuddin");
   assert.equal(restored.saved[0], "A lantern over snow");
   assert.equal(restored.chats[0].title, "Lantern");
   assert.equal(restored.accounts.grok.length, 0);
-  assert.equal(readFileSync(join(empty, job.id + ".mp4"), "utf8"), "mp4-bytes");
+  assert.equal(restored.jobs[0].id, job.id);
+  assert.equal(restored.jobs[0].local, true);
+  const clip = await fetchClip(
+    store,
+    restored.accounts.cloud,
+    job.id,
+    restored.clips.get(job.id),
+  );
+  assert.equal(clip.toString(), "mp4-bytes");
   const vault = unpackVault(
     await store.get(vaultKey(cloud.email)),
     "super-secret",
@@ -105,17 +115,14 @@ test("directory cloud restores chats, prompts, accounts and clips", async () => 
     "",
     accounts,
     { jobs: [] },
-    (j) => join(empty, j.id + ".mp4"),
-    () => {},
   );
   assert.equal(kept.accounts.grok[0].key, "xai-personal-key");
   assert.throws(() => normalizeEmail("not-mail"), /valid email/);
   rmSync(root, { recursive: true });
   rmSync(clips, { recursive: true });
-  rmSync(empty, { recursive: true });
 });
 
-test("forgot password emails a code then a new login, old password stops working", async () => {
+test("forgot password emails a code then a notice, old password stops working", async () => {
   const root = mkdtempSync(join(tmpdir(), "ap-reset-"));
   const inbox = mkdtempSync(join(tmpdir(), "ap-mail-"));
   process.env.AUTOPUSH_MAIL_DIR = inbox;
@@ -138,7 +145,9 @@ test("forgot password emails a code then a new login, old password stops working
   const mails = readdirSync(inbox).map((name) =>
     readFileSync(join(inbox, name), "utf8"),
   );
-  assert.ok(mails.some((m) => m.includes("Password: brand-new-pass")));
+  assert.equal(mails.length, 2);
+  assert.ok(mails.some((m) => m.includes("Your AutoPush password was updated")));
+  assert.ok(mails.every((m) => !m.includes("brand-new-pass")));
   const vault = await store.get(vaultKey("reset@example.com"));
   assert.equal(unpackVault(vault, "brand-new-pass").data.saved[0], "keep me");
   assert.throws(() => unpackVault(vault, "old-password"), /Wrong password/);
@@ -174,8 +183,6 @@ test("cloud restore keeps Grok and YouTube credentials off UploadThing", async (
     "",
     profiles({}),
     { jobs: [] },
-    () => "/tmp/missing-clip",
-    () => {},
   );
   assert.equal(restored.accounts.grok.length, 0);
   assert.equal(restored.accounts.youtube.length, 0);
@@ -184,7 +191,6 @@ test("cloud restore keeps Grok and YouTube credentials off UploadThing", async (
 
 test("sign-in restores videos that still exist in cloud storage", async () => {
   const root = mkdtempSync(join(tmpdir(), "ap-orphan-"));
-  const empty = mkdtempSync(join(tmpdir(), "ap-orphan-clips-"));
   const store = createStore({ dir: root });
   const email = "clips@example.com";
   const job = {
@@ -213,11 +219,19 @@ test("sign-in restores videos that still exist in cloud storage", async () => {
     "",
     profiles({}),
     { jobs: [] },
-    (j) => join(empty, j.id + ".mp4"),
-    (j, bytes) => writeFileSync(join(empty, j.id + ".mp4"), bytes),
   );
   assert.equal(restored.jobs[0].id, job.id);
-  assert.equal(readFileSync(join(empty, job.id + ".mp4"), "utf8"), "mp4-bytes");
+  assert.equal(restored.jobs[0].local, true);
+  const { cloud } = restored.accounts;
+  const listedId = restored.clips.get(job.id);
+  const clip = await fetchClip(store, cloud, job.id, listedId);
+  assert.equal(clip.toString(), "mp4-bytes");
+  // Storage can keep a clip under a longer ID than the usual one.
+  await store.remove(clipKey(email, job.id));
+  assert.equal(await fetchClip(store, cloud, job.id, listedId), null);
+  const longId = clipKey(email, job.id) + "-copy";
+  await store.put(longId, Buffer.from("mp4-bytes"), job.id + ".mp4");
+  const copy = await fetchClip(store, cloud, job.id, longId);
+  assert.equal(copy.toString(), "mp4-bytes");
   rmSync(root, { recursive: true });
-  rmSync(empty, { recursive: true });
 });

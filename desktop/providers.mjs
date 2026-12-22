@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { stat, rename, rm, readFile } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
+import { createReadStream } from "node:fs";
+import { stat, readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { downloadVideo } from "./video-download.mjs";
+import { fitSettings, modelInfo, withoutGuesses } from "./models.mjs";
 
 const google = "https://www.googleapis.com";
 const grok = "https://api.grok.com/v1/videos";
@@ -32,6 +33,10 @@ async function request(url, options = {}) {
   }
   return r;
 }
+// A redirect could carry the API key or the prompt to another host.
+function providerRequest(url, options) {
+  return request(url, { ...options, redirect: "error" });
+}
 function post(data, key) {
   return {
     method: "POST",
@@ -40,9 +45,25 @@ function post(data, key) {
   };
 }
 export async function generate(job, key, save, path, sourcePath) {
+  const info = modelInfo(job.model);
+  if (!info)
+    throw Error("This version of AutoPush does not support this video model.");
+  // The key follows the provider and the endpoint follows the model.
+  if (info.provider !== (job.provider || "grok")) {
+    throw Error("This model does not belong to the selected provider.");
+  }
   if (!key) throw Error("Connect the selected provider in Accounts.");
-  if (job.model === "synthesia-video") return generateSynthesia(job, key, save, path);
-  if (job.model === "ltx-video") return generateLtx(job, key, save, path);
+  if (!job.request && !job.sourceId) {
+    // Older versions queued jobs with values the model does not support.
+    const { aspect_ratio } = job;
+    Object.assign(job, fitSettings(job));
+    if (job.image && info.startImage) {
+      job.aspect_ratio = aspect_ratio;
+    }
+  }
+  if (info.provider === "synthesia")
+    return generateSynthesia(job, key, save, path);
+  if (info.provider === "ltx") return generateLtx(job, key, save, path);
   if (!job.request) {
     const { prompt, model, duration, aspect_ratio, resolution } = job;
     const input = job.image
@@ -57,7 +78,7 @@ export async function generate(job, key, save, path, sourcePath) {
         }
       : { aspect_ratio };
     const result = await (
-      await request(
+      await providerRequest(
         grok + (job.sourceId ? "/edits" : "/generations"),
         job.sourceId
           ? post(
@@ -81,28 +102,15 @@ export async function generate(job, key, save, path, sourcePath) {
   }
   for (let i = 0; i < 360; i++) {
     const result = await (
-      await request(grok + "/" + encodeURIComponent(job.request), {
+      await providerRequest(grok + "/" + encodeURIComponent(job.request), {
         headers: auth(key),
       })
     ).json();
+    recordGrokCost(job, result.usage);
     if (result.status === "done") {
-      const url = new URL(result.video.url);
-      if (
-        url.protocol !== "https:" ||
-        result.video.respect_moderation === false
-      )
+      if (result.video.respect_moderation === false)
         throw Error("Video unavailable.");
-      const r = await request(url, { signal: AbortSignal.timeout(300000) });
-      try {
-        await pipeline(
-          r.body,
-          createWriteStream(path + ".part", { mode: 0o600 }),
-        );
-        await rename(path + ".part", path);
-      } finally {
-        await rm(path + ".part", { force: true });
-      }
-      return;
+      return downloadVideo(result.video.url, path);
     }
     if (
       !["pending", "processing", "queued", "in_progress"].includes(
@@ -119,26 +127,26 @@ export async function generate(job, key, save, path, sourcePath) {
   throw Error("Still waiting for Grok. Resume to check again.");
 }
 
-async function downloadVideo(url, path) {
-  const target = new URL(url);
-  if (target.protocol !== "https:") throw Error("Provider returned an unsafe video URL.");
-  const r = await request(target, { signal: AbortSignal.timeout(300000) });
-  try {
-    await pipeline(r.body, createWriteStream(path + ".part", { mode: 0o600 }));
-    await rename(path + ".part", path);
-  } finally {
-    await rm(path + ".part", { force: true });
+const USD_TICKS = 10_000_000_000;
+function recordGrokCost(job, usage) {
+  const ticks = usage?.cost_in_usd_ticks;
+  if (Number.isSafeInteger(ticks) && ticks >= 0) {
+    job.cost = ticks / USD_TICKS;
+    job.costSource = "grok";
   }
 }
 
 async function generateSynthesia(job, key, save, path) {
   if (!job.request) {
-    const created = await (await request(synthesia, {
+    // The script sets the length, and there is no resolution to choose.
+    delete job.duration;
+    delete job.resolution;
+    const created = await (await providerRequest(synthesia, {
       method: "POST",
       headers: { Authorization: key, "Content-Type": "application/json" },
       body: JSON.stringify({
         title: job.title,
-        aspectRatio: job.aspect_ratio === "9:16" ? "9:16" : "16:9",
+        aspectRatio: job.aspect_ratio,
         input: [{ scriptText: job.prompt, avatar: "anna_costume1_cameraA", background: "off_white" }],
       }),
     })).json();
@@ -147,34 +155,56 @@ async function generateSynthesia(job, key, save, path) {
     save();
   }
   for (let i = 0; i < 360; i++) {
-    const result = await (await request(synthesia + "/" + encodeURIComponent(job.request), { headers: { Authorization: key } })).json();
+    const result = await (await providerRequest(synthesia + "/" + encodeURIComponent(job.request), { headers: { Authorization: key } })).json();
     if (result.status === "complete") {
       if (!result.download) throw Error("Synthesia completed without a download URL.");
+      job.aspect_ratio = withoutGuesses(job).aspect_ratio;
+      delete job.resolution;
+      job.duration = clockSeconds(result.duration);
       return downloadVideo(result.download, path);
     }
-    if (!["in_progress", "queued", "pending"].includes(result.status)) throw Error("Synthesia job " + result.status + ".");
+    if (!["in_progress", "approved"].includes(result.status)) throw Error("Synthesia job " + result.status + ".");
     await delay(5000);
   }
   throw Error("Still waiting for Synthesia. Resume to check again.");
 }
 
+// The docs only call this a string, so read a clock such as 0:01:30 and nothing
+// else.
+function clockSeconds(text) {
+  if (!/^(\d+:)?\d+:\d+(\.\d+)?$/.test(text)) {
+    return undefined;
+  }
+  const seconds = text
+    .split(":")
+    .reduce((total, part) => total * 60 + Number(part), 0);
+  return Math.round(seconds * 10) / 10 || undefined;
+}
+
+const LTX_SHORT_SIDE = { "720p": 720, "1080p": 1080, "1440p": 1440, "4K": 2160 };
+function ltxSize({ resolution, aspect_ratio }) {
+  const [width, height] = aspect_ratio.split(":").map(Number);
+  const scale = LTX_SHORT_SIDE[resolution] / Math.min(width, height);
+  return width * scale + "x" + height * scale;
+}
+
 async function generateLtx(job, key, save, path) {
   if (!job.request) {
-    const created = await (await request(ltx, {
-      ...post({ prompt: job.prompt, model: job.ltxModel || "ltx-2-5-fast", duration: job.duration, resolution: job.resolution === "1080p" ? "1920x1080" : job.resolution === "480p" ? "854x480" : "1280x720" }, key),
+    const created = await (await providerRequest(ltx, {
+      ...post({ prompt: job.prompt, model: job.model, duration: job.duration, resolution: ltxSize(job) }, key),
     })).json();
     if (!created.id) throw Error("LTX did not return a job ID.");
     job.request = created.id;
     save();
   }
   for (let i = 0; i < 360; i++) {
-    const result = await (await request(ltx + "/" + encodeURIComponent(job.request), { headers: auth(key) })).json();
-    if (["completed", "complete", "succeeded"].includes(result.status)) {
-      const url = result.video_url || result.video?.url || result.output?.url;
-      if (!url) throw Error("LTX completed without a video URL.");
-      return downloadVideo(url, path);
+    const { status, result, error } = await (await providerRequest(ltx + "/" + encodeURIComponent(job.request), { headers: auth(key) })).json();
+    if (status === "completed") {
+      if (!result?.video_url) throw Error("LTX completed without a video URL.");
+      return downloadVideo(result.video_url, path);
     }
-    if (!["pending", "processing", "queued", "in_progress"].includes(result.status)) throw Error("LTX job " + result.status + ".");
+    // LTX shares no balance, so this text is how a user learns it ran out.
+    if (!["pending", "processing"].includes(status)) throw Error("LTX job " + status + (error?.message ? ": " + String(error.message).slice(0, 350) : "."));
     await delay(5000);
   }
   throw Error("Still waiting for LTX. Resume to check again.");
@@ -281,6 +311,15 @@ export async function connect(client, open, api) {
     complete(false);
   }
 }
+// Ends the whole permission at Google, on every computer that uses it.
+export async function revokeGoogle(refreshToken) {
+  await request("https://oauth2.googleapis.com/revoke", {
+    method: "POST",
+    body: new URLSearchParams({ token: refreshToken }),
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
+  });
+}
 export function metadata(job) {
   const { title, description, kids, visibility, when } = job;
   const status = {
@@ -353,195 +392,107 @@ export async function upload(job, account, path, save, api) {
   return (await r.json()).id;
 }
 
-export async function verifyKey(key) {
-  return (await inspectGrok(key)).name;
-}
+const rejected = (message) => Object.assign(Error(message), { rejected: true });
 
-async function fetchJsonSafe(url, headers, timeoutMs = 15000) {
-  try {
-    const r = await fetch(url, {
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: "error",
-    });
-    if (!r.ok) return { ok: false, status: r.status, data: null };
-    return { ok: true, status: r.status, data: await r.json().catch(() => null) };
-  } catch {
-    return { ok: false, status: 0, data: null };
-  }
-}
-
-function formatText(value) {
-  if (value === null || value === undefined) return null;
-  if (Array.isArray(value)) {
-    const items = value
-      .map((item) => (typeof item === "string" ? item : item?.id || item?.name || ""))
-      .filter(Boolean);
-    return items.length ? items.slice(0, 8).join(", ") : null;
-  }
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  const text = String(value).trim();
-  return text || null;
-}
-
-function formatDate(value) {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? formatText(value) : date.toLocaleDateString();
-}
-
-function formatCredits(obj) {
-  if (!obj || typeof obj !== "object") return null;
-  for (const key of [
-    "remaining_credits",
-    "remainingCredits",
-    "credits_remaining",
-    "creditsRemaining",
-    "credits",
-    "balance",
-    "available_credits",
-  ]) {
-    const v = obj[key];
-    if (v !== undefined && v !== null) {
-      if (typeof v === "object") {
-        const inner = v.remaining ?? v.available ?? v.amount ?? v.balance;
-        if (inner !== undefined && inner !== null) return String(inner);
-      } else {
-        return String(v);
-      }
-    }
-  }
-  return null;
-}
-
-async function inspectGrok(key) {
-  if (!key || /\s/.test(key)) throw Error("Enter a valid xAI API key.");
+// Reads what a key gives access to, without creating anything.
+async function inspect(title, url, headers, accepted = []) {
   let response;
   try {
-    response = await fetch("https://api.grok.com/v1/api-key", {
-      headers: auth(key),
+    response = await fetch(url, {
+      headers,
       signal: AbortSignal.timeout(15000),
       redirect: "error",
     });
   } catch {
-    throw Error("Cannot reach Grok. Check your connection and try again.");
-  }
-  if (!response.ok)
     throw Error(
-      [401, 403].includes(response.status)
-        ? "Grok rejected this key. Check the key and its permissions."
-        : "Grok verification failed (" +
-            response.status +
-            "). Try again later.",
+      `Cannot reach ${title}. Check your connection and try again.`,
     );
-  const info = await response.json();
+  }
+  if ([401, 403].includes(response.status))
+    throw rejected(
+      `${title} rejected this key. Check the key and its permissions.`,
+    );
+  if (!response.ok && !accepted.includes(response.status))
+    throw Error(
+      `${title} verification failed (${response.status}). Try again later.`,
+    );
+  return response.json().catch(() => ({}));
+}
+
+const text = (value) =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+function dateText(value) {
+  const date = new Date(text(value) ?? NaN);
+  return Number.isNaN(date.getTime()) ? undefined : date.toLocaleDateString();
+}
+
+async function inspectGrok(key) {
+  const info = await inspect(
+    "Grok",
+    "https://api.grok.com/v1/api-key",
+    auth(key),
+  );
   if (info.api_key_blocked || info.api_key_disabled || info.team_blocked)
-    throw Error("This key or its team is disabled or blocked.");
-  const name = info.name || "Grok";
+    throw rejected("This key or its team is disabled or blocked.");
   return {
-    name,
+    name: text(info.name),
     details: {
-      name: formatText(info.name),
-      keyId: formatText(info.redacted_api_key || info.api_key_id || info.id),
-      status: formatText(info.status) || "Active",
-      plan: formatText(info.plan || info.tier || info.subscription_tier),
-      credits: formatCredits(info),
-      workspace: formatText(info.team_id || info.organization_id || info.user_id),
-      created: formatDate(info.create_time || info.created_at),
-      scopes: formatText(info.acls || info.permissions || info.scopes),
-      models: formatText(info.models),
-      videos: null,
+      name: text(info.name),
+      key: text(info.redacted_api_key),
+      team: text(info.team_id),
+      created: dateText(info.create_time),
+      access: Array.isArray(info.acls)
+        ? text(info.acls.filter(text).join(", "))
+        : undefined,
     },
   };
+}
+
+function creditsText({ available, total, unit } = {}) {
+  const [left, all] = [available, total].map((amount) =>
+    /^-?\d+(\.\d+)?$/.test(text(amount))
+      ? Number(amount).toLocaleString(undefined, { maximumFractionDigits: 2 })
+      : undefined,
+  );
+  return left && all
+    ? `${left} of ${all} ${text(unit) ?? "credits"} left`
+    : undefined;
 }
 
 async function inspectSynthesia(key) {
-  if (!key || /\s/.test(key)) throw Error("Enter a valid Synthesia API key.");
-  const headers = { Authorization: key };
-  const [videosRes, billingRes] = await Promise.all([
-    fetchJsonSafe(synthesia + "?limit=1", headers),
-    fetchJsonSafe("https://api.synthesia.io/v2/billing", headers),
+  const [, billing] = await Promise.all([
+    inspect("Synthesia", synthesia + "?limit=1", { Authorization: key }),
+    // The balance is extra: a key that makes videos is fine without it.
+    inspect(
+      "Synthesia",
+      "https://developers.synthesia.io/api/billing/credits",
+      auth(key),
+    ).catch(() => ({})),
   ]);
-  if (!videosRes.ok) {
-    if (videosRes.status === 0)
-      throw Error("Cannot reach Synthesia. Check your connection and try again.");
-    throw Error(
-      [401, 403].includes(videosRes.status)
-        ? "Synthesia rejected this key. Check the key and its permissions."
-        : "Synthesia verification failed (" + videosRes.status + "). Try again later.",
-    );
-  }
-  const vData = videosRes.data || {};
-  const bData = billingRes.ok ? billingRes.data || {} : {};
-  const totalVideos =
-    typeof vData.total === "number"
-      ? String(vData.total)
-      : Array.isArray(vData.videos)
-        ? String(vData.videos.length)
-        : null;
-  const workspace = formatText(
-    bData.workspace_name || bData.workspace?.name || bData.account_name || vData.workspace_name,
-  );
-  const name = workspace || "Synthesia";
   return {
-    name,
     details: {
-      name: workspace || "Synthesia",
-      keyId: formatText(bData.api_key_id || bData.account_id || bData.id),
-      status: formatText(bData.status) || "Active",
-      plan: formatText(bData.plan || bData.plan_name || bData.tier || bData.subscription?.plan),
-      credits: formatCredits(bData),
-      workspace: formatText(bData.workspace_id || bData.workspace?.id || workspace),
-      created: formatDate(bData.billing_period_start || bData.created_at),
-      scopes: formatText(bData.scopes || bData.permissions),
-      models: null,
-      videos: totalVideos,
+      credits: creditsText(billing.credits),
+      period: dateText(billing.period?.endsAt),
     },
   };
 }
 
+// LTX has no endpoint for keys. Asking for a job that does not exist is free
+// and answers 401 for a bad key and 404 for a good one.
 async function inspectLtx(key) {
-  if (!key || /\s/.test(key)) throw Error("Enter a valid LTX API key.");
-  const headers = auth(key);
-  const [accountRes, modelsRes] = await Promise.all([
-    fetchJsonSafe("https://api.ltx.io/v2/account", headers),
-    fetchJsonSafe("https://api.ltx.io/v2/models", headers),
-  ]);
-  const statuses = [accountRes.status, modelsRes.status];
-  if (statuses.every((s) => s === 0))
-    throw Error("Cannot reach LTX. Check your connection and try again.");
-  if (statuses.some((s) => s === 401 || s === 403) && !accountRes.ok && !modelsRes.ok)
-    throw Error("LTX rejected this key. Check the key and its permissions.");
-  const aData = accountRes.ok ? accountRes.data || {} : {};
-  const mData = modelsRes.ok ? modelsRes.data || {} : {};
-  const modelList = Array.isArray(mData)
-    ? mData
-    : Array.isArray(mData.models)
-      ? mData.models
-      : Array.isArray(mData.data)
-        ? mData.data
-        : null;
-  const name = formatText(aData.name || aData.email || aData.account_name) || "LTX";
-  return {
-    name,
-    details: {
-      name,
-      keyId: formatText(aData.id || aData.account_id || aData.key_id),
-      status: formatText(aData.status) || "Active",
-      plan: formatText(aData.plan || aData.tier || aData.subscription),
-      credits: formatCredits(aData),
-      workspace: formatText(aData.organization || aData.workspace || aData.team_id),
-      created: formatDate(aData.created_at),
-      scopes: formatText(aData.scopes || aData.permissions),
-      models: formatText(modelList),
-      videos:
-        typeof aData.video_count === "number" ? String(aData.video_count) : null,
-    },
-  };
+  await inspect("LTX", ltx + "/" + "0".repeat(32), auth(key), [404]);
+  return { details: {} };
 }
 
+const inspectors = {
+  grok: inspectGrok,
+  synthesia: inspectSynthesia,
+  ltx: inspectLtx,
+};
 export async function inspectKey(provider, key) {
-  if (provider === "synthesia") return inspectSynthesia(key);
-  if (provider === "ltx") return inspectLtx(key);
-  return inspectGrok(key);
+  if (!key || /\s/.test(key)) {
+    throw Error("Enter a valid API key.");
+  }
+  return inspectors[provider](key);
 }

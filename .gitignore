@@ -4,4 +4,8 @@ out/
 .env
 *.log
 client_secret*.json
+uploadthing.json
+mail.json
+google-desktop.json
+api.json
 .env.*

@@ -227,15 +227,26 @@ export function uploadthingStore(token) {
       const keys = (await list())
         .filter((f) => sameBackup(f, id) && f.key)
         .map((f) => f.key);
-      if (keys.length)
-        await request("/v6/deleteFiles", { fileKeys: keys }).catch(() => {});
+      if (keys.length) {
+        await request("/v6/deleteFiles", { fileKeys: keys });
+      }
     },
   };
+}
+
+function usageFrom(json) {
+  const { used, limit } = json || {};
+  return Number.isFinite(used) && Number.isFinite(limit)
+    ? { used, limit }
+    : null;
 }
 
 export function remoteStore(baseUrl, getToken = () => "") {
   const clean = String(baseUrl || "").trim().replace(/\/+$/, "");
   if (!clean) return { ready: false, kind: "remote" };
+  function request(path, options) {
+    return fetch(clean + path, { ...options, redirect: "error" });
+  }
   function authHeaders(extra = {}) {
     const token = getToken?.() || "";
     return {
@@ -243,17 +254,20 @@ export function remoteStore(baseUrl, getToken = () => "") {
       ...extra,
     };
   }
-  function httpError(message, status) {
-    const err = Error(message);
-    err.status = status;
+  async function responseError(res, message) {
+    const json = await res.json().catch(() => ({}));
+    const err = Error(json.error || `${message} (${res.status}).`);
+    err.status = res.status;
+    err.code = json.code;
+    err.usage = usageFrom(json);
     return err;
   }
   return {
     ready: true,
     kind: "remote",
     async put(id, bytes, name, type) {
-      const res = await fetch(
-        `${clean}/storage/object/${encodeURIComponent(id)}`,
+      const res = await request(
+        `/storage/object/${encodeURIComponent(id)}`,
         {
           method: "PUT",
           headers: authHeaders({
@@ -265,16 +279,14 @@ export function remoteStore(baseUrl, getToken = () => "") {
         },
       );
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        throw httpError(
-          json.error || `Could not upload backup (${res.status}).`,
-          res.status,
-        );
+        throw await responseError(res, "Could not upload backup");
       }
+      const json = await res.json().catch(() => ({}));
+      return usageFrom(json.usage);
     },
     async get(id) {
-      const res = await fetch(
-        `${clean}/storage/object/${encodeURIComponent(id)}`,
+      const res = await request(
+        `/storage/object/${encodeURIComponent(id)}`,
         {
           method: "GET",
           headers: authHeaders(),
@@ -283,17 +295,13 @@ export function remoteStore(baseUrl, getToken = () => "") {
       );
       if (res.status === 404) return null;
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        throw httpError(
-          json.error || `Could not download backup (${res.status}).`,
-          res.status,
-        );
+        throw await responseError(res, "Could not download backup");
       }
       return Buffer.from(await res.arrayBuffer());
     },
     async files(prefix) {
-      const res = await fetch(
-        `${clean}/storage/files?prefix=${encodeURIComponent(prefix)}`,
+      const res = await request(
+        `/storage/files?prefix=${encodeURIComponent(prefix)}`,
         {
           method: "GET",
           headers: authHeaders(),
@@ -301,21 +309,33 @@ export function remoteStore(baseUrl, getToken = () => "") {
         },
       );
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        throw httpError(
-          json.error || `Could not list backups (${res.status}).`,
-          res.status,
-        );
+        throw await responseError(res, "Could not list backups");
       }
       const json = await res.json();
       return json.files || [];
     },
+    // Null if the backend does not report usage.
+    async usage() {
+      const res = await request("/storage/usage", {
+        method: "GET",
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        throw await responseError(res, "Could not read storage usage");
+      }
+      return usageFrom(await res.json());
+    },
     async remove(id) {
-      await fetch(`${clean}/storage/object/${encodeURIComponent(id)}`, {
+      const res = await request(`/storage/object/${encodeURIComponent(id)}`, {
         method: "DELETE",
         headers: authHeaders(),
         signal: AbortSignal.timeout(60000),
-      }).catch(() => {});
+      });
+      if (!res.ok && res.status !== 404) {
+        throw await responseError(res, "Could not delete backup");
+      }
     },
   };
 }

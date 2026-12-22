@@ -186,12 +186,15 @@
                   emails (welcome and password reset). Your vault metadata (chats, saved prompts,
                   and job history) is encrypted with <code>AES-256-GCM</code> using a key derived
                   from your password (<code>scrypt</code>) before being stored via UploadThing.
-                  Plaintext passwords are never stored.
+                  Our backend receives your password over HTTPS when you sign in and does not
+                  store it. It keeps a protected recovery copy of your vault key so that you can
+                  reset a forgotten password. This means the backup is not end-to-end encrypted:
+                  the operator of the backend could technically open it.
                 </li>
                 <li>
                   <strong>Generated videos:</strong> Video files you generate are stored locally
-                  under Electron user data and, when signed in, backed up to your account storage
-                  folder (identified only by a SHA-256 hash of your email).
+                  under Electron user data and, when signed in, encrypted with
+                  <code>AES-256-GCM</code> before being backed up to your account storage folder (identified only by a SHA-256 hash of your email).
                 </li>
               </ul>
             </section>
@@ -215,7 +218,8 @@
               <ul>
                 <li>
                   <strong>Disconnect YouTube:</strong> Remove the channel inside AutoPush
-                  (<strong>Accounts</strong>) or revoke access anytime at
+                  (<strong>Accounts</strong>), which also asks Google to revoke its access, or
+                  revoke access anytime at
                   <a
                     href="https://myaccount.google.com/connections"
                     target="_blank"

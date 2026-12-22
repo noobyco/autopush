@@ -86,3 +86,27 @@ export function unpackVaultWithKey(blob, key) {
   const salt = blob.subarray(3, 19);
   return { data: decryptJson(blob.subarray(19), key), salt, key };
 }
+
+const CLIP_MAGIC = Buffer.from("APC1");
+// Magic, IV and authentication tag stored in front of an encrypted clip.
+export const CLIP_OVERHEAD = 32;
+
+export function isEncryptedClip(blob) {
+  return blob.length >= 32 && blob.subarray(0, 4).equals(CLIP_MAGIC);
+}
+
+// The job ID is authenticated so stored clips cannot be swapped with each other.
+export function encryptClip(bytes, key, jobId) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(jobId));
+  const body = Buffer.concat([cipher.update(bytes), cipher.final()]);
+  return Buffer.concat([CLIP_MAGIC, iv, cipher.getAuthTag(), body]);
+}
+
+export function decryptClip(blob, key, jobId) {
+  const decipher = createDecipheriv("aes-256-gcm", key, blob.subarray(4, 16));
+  decipher.setAAD(Buffer.from(jobId));
+  decipher.setAuthTag(blob.subarray(16, 32));
+  return Buffer.concat([decipher.update(blob.subarray(32)), decipher.final()]);
+}

@@ -5,8 +5,8 @@ An Electron desktop studio for making Grok videos and publishing YouTube Shorts.
 ## Start
 
 1. Run `npm ci` and `npm start` with Node 24 or later, or launch the packaged AutoPush executable.
-2. Open **Accounts → Add Grok**, paste an [xAI API key](https://console.x.ai/) and choose **Connect Grok** or launch with `XAI_API_KEY` in the environment. Generation uses paid API credits.
-3. Enter a prompt, choose a format and confirm the estimate. Start with 9:16 for Shorts. Press Enter to review your request. Shift + Enter adds a line. Play results in Studio or Library.
+2. On a new install, the setup asks for an AutoPush account, a video provider and YouTube. You can skip each step or go straight to Studio. To add Grok later, open **My settings → Providers**, paste an [xAI API key](https://console.x.ai/) and choose **Connect Grok** or launch with `XAI_API_KEY` in the environment. Generation uses paid API credits.
+3. Enter a prompt, choose a format and confirm the estimate. It uses the provider's list price. The side panel shows what xAI really charged once a Grok video is made. Synthesia and LTX do not report a cost per video. Start with 9:16 for Shorts. Press Enter to review your request. Shift + Enter adds a line. Play results in Studio or Library.
 4. Choose **Accounts → Add YouTube**, choose your channel in the browser, and approve access. Leave auto-upload off to review first.
 
 ## Switch accounts
@@ -31,11 +31,11 @@ AutoPush no longer bundles Google OAuth secrets into the desktop executable. Ins
 - At runtime, the app fetches only the public client ID from `GET /oauth/google/config`, runs the local PKCE browser sign-in, and sends the authorization code / refresh token through the backend (`/oauth/google/exchange` and `/oauth/google/refresh`) using the signed-in user's session token.
 - Each user's YouTube tokens and Grok API keys stay encrypted **only** on their computer (`safeStorage`).
 - Sign in to your AutoPush account before connecting YouTube.
-- Upload a private test video first. Google can require verification or renewed consent depending on your project. Disconnect clears the local connection. You can also [revoke account access](https://myaccount.google.com/connections).
+- Upload a private test video first. Google can require verification or renewed consent depending on your project. Disconnect clears the local connection and asks Google to revoke its access, which also ends it for the same Google account on your other computers. Signing out of AutoPush does not revoke it. You can also [revoke account access](https://myaccount.google.com/connections) yourself.
 
 ## Batch production
 
-Separate prompts with a blank line, up to 20 per batch. Bookmark saves the prompt text. The image button attaches one JPEG or PNG up to 4 MiB as the first frame for every prompt in the batch. The image determines the aspect ratio. Choose a vertical image for Shorts. The draft remembers text and options across launches. Reattach images and re-enable auto-upload after reopening.
+Separate prompts with a blank line, up to 20 per batch. Bookmark saves the prompt text. With a Grok model, the image button attaches one JPEG or PNG up to 4 MiB as the first frame for every prompt in the batch. The image determines the aspect ratio. Choose a vertical image for Shorts. The draft remembers text and options across launches. Reattach images and re-enable auto-upload after reopening.
 
 For automatic uploads, select an audience and visibility. Leave the title empty to use each prompt's first 90 characters or use `{n}` for sequence numbers. Shared descriptions support hashtags. Each upload declares synthetic media, uses People & Blogs, and disables subscriber notifications. Scheduled times use the computer's local timezone. Videos upload as private with a future public release time. Allow time for all generations and uploads. Missed times fail instead of publishing immediately. Check processing and final visibility in YouTube Studio.
 
@@ -43,13 +43,17 @@ Keep AutoPush open while working. Pause stops new jobs after the current job. Cl
 
 ## AutoPush account and cloud backup
 
-Sign in at the bottom of the chat sidebar. AutoPush encrypts your videos, chat history and saved prompts with your password, and stores the vault and MP4s in [UploadThing](https://uploadthing.com/) through `autopush-backend`. Grok API keys and YouTube tokens stay on this computer and are not uploaded. Uninstalling the app does not delete the library backup. Sign in on a new install to restore it, then connect Grok and YouTube again.
+Sign in at the bottom of the chat sidebar. AutoPush encrypts your chat history, saved prompts and job history on your computer, in a vault whose key is derived from your password. Videos are encrypted before upload with a random key kept inside that vault. Both are stored in [UploadThing](https://uploadthing.com/) through `autopush-backend`, so the storage provider only holds encrypted files. This is not end-to-end encryption: the backend receives your password when you sign in, and it keeps a protected recovery copy of the vault key so that a forgotten password can be reset. Whoever operates the backend could therefore open a backup. Grok API keys and YouTube tokens stay on this computer and are not uploaded. Uninstalling the app does not delete the library backup. Sign in on a new install to restore it, then connect Grok and YouTube again.
 
 - **Create account** calls `POST /auth/register`, creates your encrypted vault, emails a welcome message from `admin@moinuddin.site`, and returns a 30-day per-user session token stored in the OS keyring (`safeStorage`).
-- **Sign in** calls `POST /auth/login`, verifies your password, issues a fresh session token, and downloads and decrypts your library (including any clips in cloud storage). Use the same email and password on every computer.
-- **Forgot password** calls `POST /auth/recover` to email a 30-minute reset code and steps, then `POST /auth/reset` sets a new password and emails confirmation (without including the plaintext password). Cloud videos stay; the old password stops working.
-- **Sign out** deletes local videos, chats, saved prompts, the session token, and connected Grok/YouTube copies from this computer. Sign in again to restore the library from cloud storage. Reconnect Grok and YouTube on that computer.
-- Sync runs after local changes. Use **Sync now** if you need to restore/push immediately.
+- **Sign in** calls `POST /auth/login`, verifies your password, issues a fresh session token, and restores your chats, saved prompts and job history. Videos in cloud storage then download in the background, one at a time, while you work. Use the same email and password on every computer.
+- **Forgot password** calls `POST /auth/recover` to email a 30-minute reset code and steps, then `POST /auth/reset` uses the recovery copy of the vault key to set a new password, and emails a confirmation that does not contain the password. Cloud videos stay; the old password stops working.
+- **Sign out** deletes local videos, chats, saved prompts, the session token, and connected Grok/YouTube copies from this computer, and calls `POST /auth/logout` to end the session on the server. Sign in again to restore the library from cloud storage. Reconnect Grok and YouTube on that computer. If any video on this computer has no confirmed cloud copy, AutoPush first tries to back it up, then asks before deleting it.
+- **Expired session**: your library and accounts stay on this computer, and signing in again with the same email continues where you left off. Signing in with a different email first asks to remove that library, with its API keys and YouTube connections. It is never merged into the other account.
+- Jobs that were waiting or running when a library was saved do not start by themselves on another computer. They appear as Failed with an explanation, and you decide whether to resume them.
+- AutoPush opens immediately and restores your library in the background. Videos missing from this computer follow one at a time. Until a video arrives it cannot be played, edited or uploaded. If a download fails, choose **Restore from cloud** to try again.
+- Sync runs shortly after local changes, or within 30 seconds for draft text. Each video is uploaded once. Videos backed up by older versions are replaced with encrypted copies on the next sync from a computer that has them. Update AutoPush on every computer: older versions cannot play encrypted backups. Use **Restore from cloud** if you need to restore/push immediately.
+- Cloud storage is limited per account. The backend sets the limit, and the status panel shows how much is used. When a video does not fit, chats, prompts and smaller videos still sync, and AutoPush shows how many videos exist only on this computer. Delete videos to free space. Waiting videos are retried on the next sync after space is freed or the limit is raised.
 
 ### Backend configuration (production)
 
@@ -68,7 +72,7 @@ All third-party secrets (`UPLOADTHING_TOKEN`, `RESEND_API_KEY`, `AUTOPUSH_MAIL_F
 
 ## Data and performance
 
-One renderer and one sequential worker in the main process. Videos stream between disk and the APIs. The library initially renders 30 entries and loads video sources as they enter view. Use Show file to locate MP4s. Deleting a job removes its local copy only.
+One renderer and one sequential worker in the main process. Videos stream between disk and the APIs. The library initially renders 30 entries and loads video sources as they enter view. Use Show file to locate MP4s. Deleting a job removes its local copy and, when you are signed in, its cloud copy. If the cloud copy cannot be deleted, for example while offline, AutoPush remembers it and tries again on every sync. YouTube uploads stay online.
 
 Prompts, job history, temporary first frames, resumable session URLs and MP4s are local files under Electron userData and, when you are signed in, an encrypted UploadThing backup. Protect this folder and your AutoPush password. API credentials use Electron safeStorage. On Hyprland, AutoPush selects GNOME libsecret. If the keyring is unavailable, unlock it and restart AutoPush before adding accounts. The environment key remains available until removed from the launching environment.
 
@@ -78,7 +82,7 @@ Prompts, job history, temporary first frames, resumable session URLs and MP4s ar
 - `npm run smoke` builds and launches an isolated Electron profile with mocked network calls. It needs a desktop display and FFmpeg with libx264 for a sample clip.
 - `npm run package` builds an unsigned host executable under `out/` containing only `api.json` (no secrets). Keep the executable with its supporting files.
 
-[Video generation](https://docs.x.ai/developers/model-capabilities/video/generation) · [Standard pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5) · [Lite pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5-lite) · [Shorts eligibility](https://support.google.com/youtube/answer/15424877) · [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Resumable uploads](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol) · [Publishing fields](https://developers.google.com/youtube/v3/docs/videos)
+[Video generation](https://docs.x.ai/developers/model-capabilities/video/generation) · [Standard pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5) · [Lite pricing](https://docs.x.ai/developers/models/grok-imagine-video-1.5-lite) · [LTX pricing](https://docs.ltx.io/pricing) · [Shorts eligibility](https://support.google.com/youtube/answer/15424877) · [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Resumable uploads](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol) · [Publishing fields](https://developers.google.com/youtube/v3/docs/videos)
 
 ## Desktop updates
 

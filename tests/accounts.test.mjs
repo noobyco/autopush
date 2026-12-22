@@ -11,7 +11,7 @@ import {
   jobAccounts,
   grokProfile,
 } from "../desktop/accounts.mjs";
-import { verifyKey } from "../desktop/providers.mjs";
+import { inspectKey } from "../desktop/providers.mjs";
 
 const account = {
   id: "channel-a",
@@ -73,9 +73,9 @@ test("Grok key check uses metadata only, rejects disabled keys and hides provide
     assert.equal(opts.headers.Authorization, "Bearer " + personal);
     return replies.shift();
   });
-  assert.equal(await verifyKey(personal), "Studio");
-  await assert.rejects(verifyKey(personal), /disabled/);
-  await assert.rejects(verifyKey(personal), /rejected/);
+  assert.equal((await inspectKey("grok", personal)).name, "Studio");
+  await assert.rejects(inspectKey("grok", personal), /disabled/);
+  await assert.rejects(inspectKey("grok", personal), /rejected/);
 });
 test("local sign-out deadlines include calendar month-end and never", () => {
   const now = Date.UTC(2028, 0, 31, 12);

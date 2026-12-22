@@ -286,8 +286,9 @@ try {
   assert.notEqual(state.grokId, state.jobs[1].grokId);
   assert.ok(!JSON.stringify(state).includes("xai-test-second"));
   await page.getByText("Resume", { exact: true }).click();
-  await page.getByText("Library", { exact: true }).click();
-  await page.locator("video").evaluate((v) => v.play());
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  // The player gets its source only once it is on screen.
+  await page.locator("video[src]").evaluate((v) => v.play());
   await page.waitForFunction(
     () => document.querySelector("video").currentTime > 0,
   );
@@ -308,10 +309,10 @@ try {
   await page.getByText("Generate edit", { exact: true }).click();
   await page.getByText("Editing video…").waitFor();
   await page.getByText("Ready", { exact: true }).waitFor({ timeout: 5000 });
-  await page.getByText("Library", { exact: true }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
   assert.equal(await page.locator("article video").count(), 2);
   console.log("Video editing passed");
-  await page.getByText("Studio", { exact: true }).click();
+  await page.getByRole("button", { name: "Studio", exact: true }).click();
   await manage.click();
   await page.getByPlaceholder("Search settings").fill("themes");
   await page.getByPlaceholder("Search settings").press("Enter");
