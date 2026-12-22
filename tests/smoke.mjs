@@ -287,7 +287,8 @@ try {
   assert.ok(!JSON.stringify(state).includes("xai-test-second"));
   await page.getByText("Resume", { exact: true }).click();
   await page.getByRole("button", { name: "Library", exact: true }).click();
-  await page.locator("video").evaluate((v) => v.play());
+  // The player gets its source only once it is on screen.
+  await page.locator("video[src]").evaluate((v) => v.play());
   await page.waitForFunction(
     () => document.querySelector("video").currentTime > 0,
   );

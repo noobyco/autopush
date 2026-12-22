@@ -39,12 +39,16 @@ import { uploadthingToken } from "./token.mjs";
 import { clipKey, createStore, remoteStore, vaultKey } from "./cloud.mjs";
 import {
   createBackup,
+  fetchClip,
+  mergeChats,
+  mergeSaved,
   saveProfilePhoto,
   pullBackup,
   pullSession,
   pushBackup,
   sessionRecord,
 } from "./backup.mjs";
+import { createDownloads } from "./downloads.mjs";
 import { unpackVault } from "./crypto.mjs";
 import { completeReset, requestReset } from "./recovery.mjs";
 import { mailConfig, sendMail, welcomeMessage } from "./mail.mjs";
@@ -91,6 +95,24 @@ else {
       app.quit();
     });
 }
+// Actions that only read, or save drafts, do not wait for the startup restore.
+const IMMEDIATE_ACTIONS = new Set([
+  "load",
+  "workspace",
+  "stats",
+  "checkGrok",
+  "checkProviders",
+  "show",
+  "watch",
+  "clipFullscreen",
+  "saveClip",
+  "sendClip",
+]);
+function vaultFrom(auth) {
+  return typeof auth.vault === "string" && auth.vault
+    ? Buffer.from(auth.vault, "base64")
+    : null;
+}
 async function start() {
   const root = app.getPath("userData"),
     folder = join(root, "clips");
@@ -121,7 +143,12 @@ async function start() {
         vault,
         safeStorage.encryptString(JSON.stringify(storedProfiles(next))),
       );
+    const previous = accounts.cloud?.email;
     accounts = next;
+    // Videos of one account must never be written for another, or signed out.
+    if (accounts.cloud?.email !== previous) {
+      downloads.stop();
+    }
   }
   const SAFE_JOB_ID =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -191,6 +218,43 @@ async function start() {
   let syncError = "";
   const syncTimer = createSyncTimer(() => void backupNow());
   let backupPending = false;
+  // Backups, restores and photo changes take turns: only one runs at a time.
+  let syncDone = Promise.resolve();
+  let releaseSync = () => {};
+  function beginSync() {
+    syncing = true;
+    ({ promise: syncDone, resolve: releaseSync } = Promise.withResolvers());
+  }
+  async function syncIdle() {
+    while (syncing) {
+      await syncDone;
+    }
+  }
+  let started = false;
+  let restoring = false;
+  // Counts how often the library was replaced here, so the interface can tell
+  // whether its copy is current.
+  let revision = 0;
+  let wipedRevision = 0;
+  let clipIds = new Map();
+  const downloads = createDownloads({
+    fetchClip: (id) =>
+      fetchClip(store, accounts.cloud, id, clipIds.get(id)),
+    isNeeded: (id) =>
+      jobs.some((job) => job.id === id && job.local && !existsSync(path(job))),
+    write: (id, bytes) => write(path({ id }), bytes),
+    onError: (error) => {
+      if (handleAuthError(error)) {
+        sendUpdate();
+      } else {
+        console.warn("Could not download video:", error.message);
+      }
+    },
+    onChange: () => {
+      sendUpdate();
+      void run();
+    },
+  });
   function expire() {
     const next = prune(accounts);
     if (next === accounts) return false;
@@ -210,6 +274,8 @@ async function start() {
     ? state.jobs.filter((j) => validJobId(j?.id))
     : [];
   const jobs = state.jobs;
+  // True until this computer has merged the cloud library at least once.
+  let restoreNeeded = store.ready && !!accounts.cloud;
   const clipsRoot = resolve(folder);
   const path = (j) => {
     if (!validJobId(j?.id)) throw Error("Invalid job id.");
@@ -231,6 +297,42 @@ async function start() {
     }
     return false;
   }
+  // Ignore errors from requests that belong to a previous session.
+  function syncFailed(error, token) {
+    if (accounts.cloud?.token === token && !handleAuthError(error)) {
+      syncError = error.message;
+    }
+  }
+  // Why the file of a saved video is absent, or undefined if it is there.
+  function downloadState(job) {
+    if (!job.local || existsSync(path(job))) {
+      return undefined;
+    }
+    return downloads.state(job.id) || (restoring ? "pending" : "failed");
+  }
+  function requireClip(job) {
+    const download = downloadState(job);
+    if (download) {
+      throw Error(
+        download === "pending"
+          ? "This video is still downloading from the cloud. Try again in a moment."
+          : "This video is not on this computer. Use Restore from cloud to download it again.",
+      );
+    }
+  }
+  // The stored video a queued job has to read, if any.
+  function inputClip(job) {
+    if (job.local) {
+      return job;
+    }
+    return job.sourceId && !job.request
+      ? jobs.find((item) => item.id === job.sourceId)
+      : undefined;
+  }
+  function waitsForClip(job) {
+    const clip = inputClip(job);
+    return !!clip && downloadState(clip) === "pending";
+  }
   const grokChecks = new Map();
   const providerChecks = new Map();
   const providerKey = (provider, id) => (id ? `${provider}:${id}` : "");
@@ -249,16 +351,22 @@ async function start() {
     mailReady: api.ready || mailConfig().ready,
     syncing,
     syncError,
+    restoring,
+    restored: revision,
     chats: state.chats,
     saved: state.saved,
     activeChat: state.activeChat,
     ...summary(accounts),
     paused: state.paused,
-    jobs: jobs.map(({ session, request, ...j }) => ({
-      ...j,
-      resuming: !!request,
-      uploadStarted: !!session,
-    })),
+    jobs: jobs.map(({ session, request, ...j }) => {
+      const download = downloadState(j);
+      return {
+        ...j,
+        ...(download ? { local: false, download } : {}),
+        resuming: !!request,
+        uploadStarted: !!session,
+      };
+    }),
   });
   const win = new BrowserWindow({
     width: 1260,
@@ -293,8 +401,12 @@ async function start() {
       ? clipResponse(req, path(job))
       : new Response(null, { status: 404 });
   });
+  function sendUpdate() {
+    if (!win.isDestroyed()) win.webContents.send("update", snapshot());
+  }
   function applyRestored(restored) {
-    setAccounts(restored.accounts);
+    // Other accounts may have been connected while the library was restored.
+    setAccounts(profiles({ ...accounts, cloud: restored.accounts.cloud }));
     state.chats = restored.chats;
     state.saved = restored.saved;
     state.activeChat = restored.activeChat;
@@ -303,21 +415,54 @@ async function start() {
       jobs.length,
       ...(restored.jobs || []).filter((j) => validJobId(j?.id)),
     );
+    revision++;
+    restoreNeeded = false;
+    clipIds = restored.clips;
+    void downloads.start(
+      jobs
+        .filter((job) => job.local && !existsSync(path(job)))
+        .map((job) => job.id),
+    );
+  }
+  // Call only between beginSync and finishSync.
+  async function pullLibrary() {
+    const cloud = accounts.cloud;
+    restoring = true;
+    sendUpdate();
+    try {
+      const restored = await pullSession(store, accounts, state);
+      // Signing out meanwhile must not bring the library back.
+      if (restored && accounts.cloud === cloud) {
+        applyRestored(restored);
+        write(file, JSON.stringify(state));
+      }
+    } finally {
+      restoring = false;
+      void run();
+    }
   }
   async function restoreCloud() {
+    await syncIdle();
     if (!store.ready || !accounts.cloud) return;
+    const { token } = accounts.cloud;
+    beginSync();
     try {
-      const restored = await pullSession(
-        store,
-        accounts,
-        state,
-        path,
-        (job, bytes) => write(path(job), bytes),
-      );
-      if (restored) applyRestored(restored);
+      await pullLibrary();
     } catch (error) {
-      if (!handleAuthError(error)) syncError = error.message;
+      syncFailed(error, token);
+    } finally {
+      finishSync();
     }
+  }
+  async function refreshGoogle() {
+    if (!api.ready) {
+      return;
+    }
+    remoteGoogle = await api.googleConfig().catch(() => null);
+    if (remoteGoogle?.ready && remoteGoogle?.clientId) {
+      googleClient = { client_id: remoteGoogle.clientId, remote: true };
+    }
+    sendUpdate();
   }
   function wipeLocalLibrary() {
     for (const name of readdirSync(folder))
@@ -326,6 +471,8 @@ async function start() {
     state.chats = [];
     state.saved = [];
     state.activeChat = "legacy";
+    revision++;
+    wipedRevision = revision;
   }
   function queueBackup(delay = SYNC_DELAY) {
     if (!store.ready || !accounts.cloud) return;
@@ -333,6 +480,7 @@ async function start() {
   }
   function finishSync() {
     syncing = false;
+    releaseSync();
     if (backupPending) {
       backupPending = false;
       queueBackup();
@@ -345,10 +493,15 @@ async function start() {
       backupPending = true;
       return;
     }
-    syncing = true;
+    const { token } = accounts.cloud;
+    beginSync();
     syncError = "";
     if (!win.isDestroyed()) win.webContents.send("update", snapshot());
     try {
+      // If the last restore failed, pushing now could overwrite newer cloud data.
+      if (restoreNeeded) {
+        await pullLibrary();
+      }
       const cloud = accounts.cloud;
       const pushed = await pushBackup(store, accounts, state, path);
       if (
@@ -359,7 +512,7 @@ async function start() {
         setAccounts({ ...accounts, cloud: { ...cloud, ...pushed } });
       }
     } catch (error) {
-      if (!handleAuthError(error)) syncError = error.message;
+      syncFailed(error, token);
     } finally {
       finishSync();
     }
@@ -371,11 +524,13 @@ async function start() {
   }
   let busy = false;
   async function run() {
-    if (busy) return;
+    if (busy || !started) return;
     busy = true;
     try {
       while (!state.paused) {
-        const j = jobs.findLast((j) => j.state === "Queued");
+        const j = jobs.findLast(
+          (j) => j.state === "Queued" && !waitsForClip(j),
+        );
         if (!j) break;
         try {
           expire();
@@ -389,6 +544,10 @@ async function start() {
             break;
           }
           delete j.error;
+          const clip = inputClip(j);
+          if (clip) {
+            requireClip(clip);
+          }
           if (!j.local) {
             j.state = "Generating";
             save();
@@ -493,6 +652,10 @@ async function start() {
         alert.show();
       }
       return;
+    }
+    if (!IMMEDIATE_ACTIONS.has(action)) {
+      // A restore replaces the job objects that these actions change.
+      await startup;
     }
     if (expire()) save();
     if (
@@ -641,12 +804,13 @@ async function start() {
         {
           if (v.sourceId && v.frame)
             throw Error("Cannot combine video and image.");
+          const source = jobs.find((item) => item.id === v.sourceId);
+          if (source) {
+            requireClip(source);
+          }
           const batch = v.sourceId
             ? [
-                createEdit(
-                  v,
-                  jobs.find((item) => item.id === v.sourceId),
-                ),
+                createEdit(v, source),
               ]
             : createJobs(v, currentChannel());
           const grok = accounts.grok.find((p) => p.id === v.grokId);
@@ -728,13 +892,28 @@ async function start() {
         rmSync(path(j) + ".image", { force: true });
         rmSync(path(j), { force: true });
         rmSync(path(j) + ".part", { force: true });
+        // Remove the job before waiting, so a download cannot write it again.
+        jobs.splice(jobs.indexOf(j), 1);
         if (store.ready && accounts.cloud)
           await store
             .remove(clipKey(accounts.cloud.email, j.id))
             .catch(() => {});
-        jobs.splice(jobs.indexOf(j), 1);
         break;
       case "workspace": {
+        if (typeof v?.restored === "number" && v.restored !== revision) {
+          // Sent before the last sign-out: it belongs to the removed library.
+          if (v.restored < wipedRevision) {
+            return snapshot();
+          }
+          // The interface has not adopted the latest restore yet.
+          if (Array.isArray(v.chats)) {
+            state.chats = mergeChats(v.chats.slice(0, 200), state.chats);
+          }
+          if (Array.isArray(v.saved)) {
+            state.saved = mergeSaved(state.saved, v.saved);
+          }
+          break;
+        }
         const outline = workspaceOutline(state);
         if (
           Array.isArray(v?.chats) &&
@@ -776,8 +955,11 @@ async function start() {
               name: v.name,
               password: v.password,
             });
-            const tempStore = remoteStore(api.baseUrl, () => auth.token);
-            const blob = await tempStore.get(vaultKey(auth.email));
+            const blob =
+              vaultFrom(auth) ||
+              (await remoteStore(api.baseUrl, () => auth.token).get(
+                vaultKey(auth.email),
+              ));
             const { salt, key } = unpackVault(blob, v.password);
             setAccounts({
               ...accounts,
@@ -789,6 +971,7 @@ async function start() {
                 auth.token,
               ),
             });
+            restoreNeeded = false;
           } else {
             const auth = await api.login({
               email: v.email,
@@ -803,9 +986,8 @@ async function start() {
                 auth.name,
                 accounts,
                 state,
-                path,
-                (job, bytes) => write(path(job), bytes),
                 auth.token,
+                vaultFrom(auth),
               ),
             );
           }
@@ -819,6 +1001,7 @@ async function start() {
             state,
           );
           setAccounts({ ...accounts, cloud });
+          restoreNeeded = false;
           try {
             await sendMail({
               to: cloud.email,
@@ -836,8 +1019,6 @@ async function start() {
               v.name,
               accounts,
               state,
-              path,
-              (job, bytes) => write(path(job), bytes),
             ),
           );
         }
@@ -845,7 +1026,8 @@ async function start() {
       }
       case "logout":
         // Signing out wipes local data, so send any draft still waiting to sync.
-        if (syncTimer.pending()) {
+        if (syncTimer.pending() || backupPending) {
+          await syncIdle();
           syncTimer.cancel();
           await backupNow();
         }
@@ -892,7 +1074,7 @@ async function start() {
         }
         if (accounts.cloud !== cloud) throw Error("Account changed. Try again.");
         if (syncing) throw Error("Wait for cloud sync to finish, then try again.");
-        syncing = true;
+        beginSync();
         syncError = "";
         try {
           if (!win.isDestroyed()) win.webContents.send("update", snapshot());
@@ -905,11 +1087,7 @@ async function start() {
         return snapshot();
       }
       case "sync":
-        if (api.ready) {
-          remoteGoogle = await api.googleConfig().catch(() => null);
-          if (remoteGoogle?.ready && remoteGoogle?.clientId)
-            googleClient = { client_id: remoteGoogle.clientId, remote: true };
-        }
+        void refreshGoogle();
         await restoreCloud();
         await backupNow();
         return snapshot();
@@ -942,6 +1120,7 @@ async function start() {
         return;
       case "saveClip": {
         if (!j?.local) throw Error("Video unavailable.");
+        requireClip(j);
         const name = j.title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 80) || "AutoPush";
         const result = await dialog.showSaveDialog(win, {
           defaultPath: join(app.getPath("downloads"), name + ".mp4"),
@@ -981,14 +1160,19 @@ async function start() {
     void run();
     return snapshot();
   });
-  if (api.ready) {
-    remoteGoogle = await api.googleConfig().catch(() => null);
-    if (remoteGoogle?.ready && remoteGoogle?.clientId)
-      googleClient = { client_id: remoteGoogle.clientId, remote: true };
-  }
-  await restoreCloud();
   win.loadFile(join(import.meta.dirname, "../dist/index.html"));
-  save();
-  void run();
+  void refreshGoogle();
+  // Actions wait for this promise, so it must never reject.
+  const startup = finishStartup();
+  async function finishStartup() {
+    try {
+      await restoreCloud();
+      save();
+    } catch (error) {
+      syncError = error.message;
+    }
+    started = true;
+    void run();
+  }
 }
 app.on("window-all-closed", () => app.quit());

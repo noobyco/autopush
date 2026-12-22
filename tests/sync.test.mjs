@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -13,6 +12,7 @@ import { join } from "node:path";
 import { apiProfile, grokProfile, profiles } from "../desktop/accounts.mjs";
 import {
   createBackup,
+  fetchClip,
   pullBackup,
   pullSession,
   pushBackup,
@@ -23,6 +23,7 @@ import {
   packWithKey,
   unpackVaultWithKey,
 } from "../desktop/crypto.mjs";
+import { createDownloads } from "../desktop/downloads.mjs";
 import { completeReset, requestReset } from "../desktop/recovery.mjs";
 import {
   createSyncTimer,
@@ -77,26 +78,26 @@ async function setup(t) {
   const clipUploads = () =>
     uploads.splice(0).filter((id) => id.startsWith("ap-clip-"));
   const restore = async (secret = password) => {
-    const target = folder();
-    const path = (job) => join(target, job.id + ".mp4");
-    await pullBackup(
+    const { jobs, clips, accounts } = await pullBackup(
       store,
       secret,
       email,
       "",
       profiles({}),
       { jobs: [] },
-      path,
-      (job, bytes) => writeFileSync(path(job), bytes),
     );
-    return (id) =>
-      existsSync(path({ id })) ? readFileSync(path({ id }), "utf8") : null;
+    const videos = new Map();
+    for (const { id } of jobs.filter((job) => job.local)) {
+      const clip = await fetchClip(store, accounts.cloud, id, clips.get(id));
+      videos.set(id, clip && clip.toString());
+    }
+    return (id) => videos.get(id);
   };
   return { store, state, accounts, clipPath, clipUploads, restore, folder };
 }
 
 test("restoring a session keeps every provider account and selection", async (t) => {
-  const { store, state, accounts, clipPath } = await setup(t);
+  const { store, state, accounts } = await setup(t);
   const connected = {
     ...accounts,
     ...profiles({
@@ -111,7 +112,7 @@ test("restoring a session keeps every provider account and selection", async (t)
     }),
     cloud: accounts.cloud,
   };
-  const restored = await pullSession(store, connected, state, clipPath, () => {});
+  const restored = await pullSession(store, connected, state);
   for (const field of [
     "grok",
     "youtube",
@@ -261,4 +262,264 @@ test("only draft text and timestamps count as a draft edit", () => {
     outline,
   );
   assert.notEqual(workspaceOutline({ ...base, saved: ["x"] }), outline);
+});
+
+const chat = (id, title, updated = 5, more = {}) => ({
+  id,
+  title,
+  updated,
+  ...more,
+});
+
+// Store a vault holding this library, as another computer would.
+async function putRemote({ store, accounts }, library) {
+  const key = Buffer.from(accounts.cloud.dek, "base64");
+  const blob = await store.get(vaultKey(email));
+  const { data, salt } = unpackVaultWithKey(blob, key);
+  await store.put(
+    vaultKey(email),
+    packWithKey({ ...data, ...library }, salt, key),
+  );
+}
+
+// Run an edit while the restore waits for the network.
+function editDuring(store, method, edit) {
+  const original = store[method];
+  store[method] = async (...args) => {
+    const result = await original(...args);
+    edit();
+    return result;
+  };
+}
+
+test("a restore returns without downloading any video", async (t) => {
+  const { store, state, accounts, clipPath } = await setup(t);
+  await pushBackup(store, accounts, state, clipPath);
+  const reads = [];
+  const get = store.get;
+  store.get = (id) => {
+    reads.push(id);
+    return get(id);
+  };
+  let listings = 0;
+  editDuring(store, "files", () => listings++);
+  const signedIn = await pullBackup(store, password, email, "", profiles({}), {
+    jobs: [],
+  });
+  const session = await pullSession(store, accounts, { jobs: [] });
+  for (const restored of [signedIn, session]) {
+    assert.equal(restored.jobs[0].local, true);
+    assert.equal(restored.clips.get(jobA), clipKey(email, jobA));
+  }
+  assert.deepEqual(reads, [vaultKey(email), vaultKey(email)]);
+  assert.equal(listings, 2);
+});
+
+test("sign-in uses a vault that was already downloaded", async (t) => {
+  const { store, state, accounts, clipPath } = await setup(t);
+  state.saved = ["Keep"];
+  await pushBackup(store, accounts, state, clipPath);
+  const vault = await store.get(vaultKey(email));
+  store.get = async (id) => assert.fail("Unexpected download of " + id);
+  const pull = (secret) =>
+    pullBackup(
+      store,
+      secret,
+      email,
+      "",
+      profiles({}),
+      { jobs: [] },
+      "session-token",
+      Buffer.from(vault.toString("base64"), "base64"),
+    );
+  const restored = await pull(password);
+  assert.deepEqual(restored.saved, ["Keep"]);
+  assert.equal(restored.accounts.cloud.token, "session-token");
+  await assert.rejects(pull("wrong-password"), /Wrong password/);
+});
+
+test("edits made while a restore runs are kept", async (t) => {
+  for (const method of ["get", "files"]) {
+    const context = await setup(t);
+    const { store, accounts } = context;
+    await putRemote(context, { chats: [chat("remote", "Remote", 9)] });
+    const state = { jobs: [makeJob(jobA)], chats: [chat("c1", "Old")] };
+    editDuring(store, method, () => {
+      state.chats = [chat("c1", "New", 8), chat("c2", "Added", 8)];
+      state.saved = ["Added"];
+      state.jobs[0].title = "Changed";
+      state.jobs.push(makeJob(jobB));
+    });
+    const restored = await pullSession(store, accounts, state);
+    const titles = restored.chats.map((item) => item.title).sort();
+    assert.deepEqual(titles, ["Added", "New", "Remote"], method);
+    assert.deepEqual(restored.saved, ["Added"]);
+    const title = (id) => restored.jobs.find((job) => job.id === id)?.title;
+    assert.equal(title(jobA), "Changed");
+    assert.equal(title(jobB), "Snow");
+  }
+});
+
+test("a rename made during a restore wins, otherwise the cloud copy does", async (t) => {
+  const context = await setup(t);
+  const { store, accounts } = context;
+  await putRemote(context, {
+    chats: [
+      chat("renamed", "Cloud"),
+      chat("untouched", "Cloud"),
+      chat("opened", "Cloud", 6),
+      chat("older", "Cloud", 9),
+    ],
+  });
+  const state = {
+    jobs: [],
+    chats: [
+      chat("renamed", "Local"),
+      chat("untouched", "Local"),
+      chat("opened", "Local", 5, { draft: { prompt: "a", auto: false } }),
+      chat("older", "Local"),
+    ],
+  };
+  editDuring(store, "get", () => {
+    state.chats = [
+      chat("renamed", "Mine"),
+      chat("untouched", "Local"),
+      // Opening a chat saves the same draft with a new timestamp.
+      chat("opened", "Local", 20, { draft: { auto: false, prompt: "a" } }),
+      chat("older", "Mine", 6),
+    ];
+  });
+  const restored = await pullSession(store, accounts, state);
+  const title = (id) => restored.chats.find((item) => item.id === id).title;
+  assert.equal(title("renamed"), "Mine");
+  assert.equal(title("untouched"), "Cloud");
+  assert.equal(title("opened"), "Cloud");
+  assert.equal(title("older"), "Cloud");
+});
+
+test("a session restore keeps the open chat, sign-in follows the cloud", async (t) => {
+  const context = await setup(t);
+  const { store, accounts } = context;
+  await putRemote(context, { activeChat: "remote" });
+  const session = async (library) =>
+    (await pullSession(store, accounts, { jobs: [], ...library })).activeChat;
+  assert.equal(await session({ activeChat: "mine" }), "mine");
+  assert.equal(await session({ activeChat: "legacy" }), "remote");
+  assert.equal(await session({}), "remote");
+  assert.equal(
+    await session({ activeChat: "legacy", chats: [chat("legacy", "Old")] }),
+    "legacy",
+  );
+  const signedIn = await pullBackup(store, password, email, "", profiles({}), {
+    jobs: [],
+    activeChat: "mine",
+  });
+  assert.equal(signedIn.activeChat, "remote");
+});
+
+test("a restore never replaces unfinished or newer local jobs", async (t) => {
+  const context = await setup(t);
+  const { store, accounts } = context;
+  const cases = [
+    // [local fields, remote fields, expected state]
+    [{ state: "Queued", local: false, request: "r" }, { state: "Generating", local: false }, "Queued"],
+    [{ state: "Generating", local: false }, { state: "Queued", local: false }, "Generating"],
+    [{ state: "Ready" }, { state: "Generating", local: false }, "Ready"],
+    [{ state: "Uploaded", video: "v" }, { state: "Uploading" }, "Uploaded"],
+    [{ state: "Failed", local: false }, { state: "Generating", local: false }, "Failed"],
+    [{ state: "Queued", local: false }, { state: "Ready" }, "Ready"],
+    [{ state: "Ready" }, { state: "Uploaded", video: "v" }, "Uploaded"],
+    [{ state: "Failed" }, { state: "Ready" }, "Ready"],
+  ];
+  for (const [local, remote, expected] of cases) {
+    await putRemote(context, { jobs: [{ ...makeJob(jobA), ...remote }] });
+    const job = { ...makeJob(jobA), ...local };
+    const { jobs } = await pullSession(store, accounts, { jobs: [job] });
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].state, expected, JSON.stringify([local, remote]));
+    if (expected === local.state) {
+      // The worker keeps changing this object, so it must not be a copy.
+      assert.equal(jobs[0], job);
+    }
+  }
+});
+
+test("a job deleted during a restore stays deleted", async (t) => {
+  const { store, state, accounts, clipPath } = await setup(t);
+  await pushBackup(store, accounts, state, clipPath);
+  editDuring(store, "files", () => state.jobs.splice(0));
+  assert.deepEqual((await pullSession(store, accounts, state)).jobs, []);
+});
+
+// Downloads whose requests finish only when the test says so.
+function heldDownloads(needed) {
+  const requests = [];
+  const written = [];
+  const errors = [];
+  let changes = 0;
+  const downloads = createDownloads({
+    fetchClip: (id) =>
+      new Promise((resolve, reject) => requests.push({ id, resolve, reject })),
+    isNeeded: (id) => needed.has(id),
+    write: (id) => {
+      written.push(id);
+      needed.delete(id);
+    },
+    onError: (error) => {
+      errors.push(error.message);
+      if (error.status === 401) {
+        downloads.stop();
+      }
+    },
+    onChange: () => changes++,
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return { downloads, requests, written, errors, settle, changes: () => changes };
+}
+
+test("videos download one at a time and a failure does not stop the rest", async () => {
+  const held = heldDownloads(new Set(["a", "b", "c"]));
+  const { downloads, requests, written, settle } = held;
+  const run = downloads.start(["a", "b", "c"]);
+  assert.equal(requests.length, 1);
+  assert.equal(downloads.state("c"), "pending");
+  requests[0].reject(Error("offline"));
+  await settle();
+  assert.equal(downloads.state("a"), "failed");
+  assert.equal(requests.length, 2);
+  requests[1].resolve(null);
+  await settle();
+  assert.equal(downloads.state("b"), "failed");
+  requests[2].resolve("video");
+  await run;
+  assert.equal(downloads.state("c"), undefined);
+  assert.deepEqual(written, ["c"]);
+  assert.equal(held.changes(), 3);
+});
+
+test("no video is written after sign-out, a newer run or a deletion", async () => {
+  const needed = new Set(["a", "b"]);
+  const held = heldDownloads(needed);
+  const { downloads, requests, written, errors, settle } = held;
+  const signedOut = downloads.start(["a", "b"]);
+  downloads.stop();
+  requests[0].resolve("video");
+  await signedOut;
+  assert.equal(downloads.state("b"), undefined);
+  const replaced = downloads.start(["a", "b"]);
+  const latest = downloads.start(["a", "b"]);
+  requests[1].reject(Object.assign(Error("old session"), { status: 401 }));
+  await replaced;
+  assert.deepEqual(errors, []);
+  assert.deepEqual(written, []);
+  needed.delete("a");
+  requests[2].resolve("video");
+  await settle();
+  assert.deepEqual(written, []);
+  assert.equal(downloads.state("a"), undefined);
+  requests[3].reject(Object.assign(Error("expired"), { status: 401 }));
+  await latest;
+  assert.deepEqual(errors, ["expired"]);
+  assert.equal(downloads.state("b"), undefined);
+  assert.equal(requests.length, 4);
 });
