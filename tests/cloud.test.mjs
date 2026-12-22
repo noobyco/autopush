@@ -122,7 +122,7 @@ test("directory cloud restores chats, prompts, accounts and clips", async () => 
   rmSync(clips, { recursive: true });
 });
 
-test("forgot password emails a code then a new login, old password stops working", async () => {
+test("forgot password emails a code then a notice, old password stops working", async () => {
   const root = mkdtempSync(join(tmpdir(), "ap-reset-"));
   const inbox = mkdtempSync(join(tmpdir(), "ap-mail-"));
   process.env.AUTOPUSH_MAIL_DIR = inbox;
@@ -145,7 +145,9 @@ test("forgot password emails a code then a new login, old password stops working
   const mails = readdirSync(inbox).map((name) =>
     readFileSync(join(inbox, name), "utf8"),
   );
-  assert.ok(mails.some((m) => m.includes("Password: brand-new-pass")));
+  assert.equal(mails.length, 2);
+  assert.ok(mails.some((m) => m.includes("Your AutoPush password was updated")));
+  assert.ok(mails.every((m) => !m.includes("brand-new-pass")));
   const vault = await store.get(vaultKey("reset@example.com"));
   assert.equal(unpackVault(vault, "brand-new-pass").data.saved[0], "keep me");
   assert.throws(() => unpackVault(vault, "old-password"), /Wrong password/);

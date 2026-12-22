@@ -1,9 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  writeFileSync,
+  rmSync,
+  readFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { createJobs } from "../desktop/jobs.mjs";
 import { generate, metadata, upload } from "../desktop/providers.mjs";
+import { downloadVideo } from "../desktop/video-download.mjs";
 
 const account = { id: "channel", name: "Studio", refresh: "test", client: {} };
 const settings = {
@@ -103,4 +110,98 @@ test("resumable upload probes session and sends remaining bytes only", async (t)
   );
   assert.equal(await upload(job, account, path, () => {}), "youtubeId");
   assert.equal(created, 1);
+});
+
+test("a provider key is never used with a model of another provider", async (t) => {
+  const path = fixture(t);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, { headers, redirect }) => {
+    // The key must not follow a redirect either.
+    assert.equal(redirect, "error");
+    requests.push([new URL(url).hostname, headers.Authorization]);
+    return Response.json({ error: "stop" }, { status: 400 });
+  });
+  const run = (provider, model) => {
+    const job = { ...createJobs(settings, account)[0], provider, model };
+    return assert.rejects(generate(job, provider + "-key", () => {}, path));
+  };
+  const grok = "grok-imagine-video-1.5";
+  for (const [provider, model] of [
+    ["grok", "synthesia-video"],
+    ["grok", "ltx-video"],
+    [undefined, "ltx-video"],
+    ["synthesia", "ltx-video"],
+    ["ltx", grok],
+    ["grok", "unknown"],
+    ["grok", undefined],
+  ]) {
+    await run(provider, model);
+  }
+  assert.deepEqual(requests, []);
+  await run("grok", grok);
+  await run("synthesia", "synthesia-video");
+  await run("ltx", "ltx-video");
+  assert.deepEqual(requests, [
+    ["api.grok.com", "Bearer grok-key"],
+    ["api.synthesia.io", "synthesia-key"],
+    ["api.ltx.io", "Bearer ltx-key"],
+  ]);
+});
+
+test("videos are only downloaded over https from public hosts", async (t) => {
+  const path = fixture(t);
+  const redirect = (location) =>
+    new Response(null, { status: 302, headers: { location } });
+  let answer;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push(String(url));
+    assert.equal(options.headers, undefined);
+    return answer(String(url));
+  });
+  const unsafe = [
+    "http://cdn.example/clip",
+    "file:///etc/hosts",
+    "https://localhost/clip",
+    "https://localhost./clip",
+    "https://127.0.0.1/clip",
+    "https://2130706433/clip",
+    "https://10.1.2.3/clip",
+    "https://172.20.0.1/clip",
+    "https://192.168.1.1/clip",
+    "https://169.254.169.254/latest",
+    "https://0.0.0.0/clip",
+    "https://[::1]/clip",
+    "https://[::ffff:127.0.0.1]/clip",
+    "https://[fe80::1]/clip",
+    "https://[fd00::1]/clip",
+  ];
+  for (const url of unsafe) {
+    await assert.rejects(downloadVideo(url, path), /unsafe/, url);
+  }
+  assert.deepEqual(requests, []);
+  for (const url of unsafe) {
+    answer = () => redirect(url);
+    await assert.rejects(downloadVideo("https://cdn.example/a", path), /unsafe/);
+  }
+  assert.ok(requests.every((url) => url === "https://cdn.example/a"));
+
+  answer = (url) =>
+    url.endsWith("/a") ? redirect("/b") : new Response("video");
+  await downloadVideo("https://cdn.example/a", path);
+  assert.equal(readFileSync(path, "utf8"), "video");
+  answer = () => redirect("/a");
+  await assert.rejects(downloadVideo("https://cdn.example/a", path), /redirect/);
+  answer = () => new Response("gone", { status: 410 });
+  await assert.rejects(downloadVideo("https://cdn.example/a", path), /410/);
+});
+
+test("a video above the size limit is refused and leaves no file", async (t) => {
+  const path = fixture(t);
+  rmSync(path);
+  t.mock.method(globalThis, "fetch", async () => new Response("0123456789"));
+  await assert.rejects(downloadVideo("https://cdn.example/a", path, 9), /large/);
+  assert.ok(!existsSync(path) && !existsSync(path + ".part"));
+  await downloadVideo("https://cdn.example/a", path, 10);
+  assert.equal(readFileSync(path, "utf8"), "0123456789");
 });

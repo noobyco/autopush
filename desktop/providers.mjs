@@ -1,14 +1,21 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { stat, rename, rm, readFile } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
+import { createReadStream } from "node:fs";
+import { stat, readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { downloadVideo } from "./video-download.mjs";
 
 const google = "https://www.googleapis.com";
 const grok = "https://api.grok.com/v1/videos";
 const synthesia = "https://api.synthesia.io/v2/videos";
 const ltx = "https://api.ltx.io/v2/text-to-video";
+export const MODEL_PROVIDERS = {
+  "grok-imagine-video": "grok",
+  "grok-imagine-video-1.5": "grok",
+  "grok-imagine-video-1.5-lite": "grok",
+  "synthesia-video": "synthesia",
+  "ltx-video": "ltx",
+};
 const auth = (key) => ({ Authorization: "Bearer " + key });
 async function request(url, options = {}) {
   const r = await fetch(url, {
@@ -32,6 +39,10 @@ async function request(url, options = {}) {
   }
   return r;
 }
+// A redirect could carry the API key or the prompt to another host.
+function providerRequest(url, options) {
+  return request(url, { ...options, redirect: "error" });
+}
 function post(data, key) {
   return {
     method: "POST",
@@ -40,6 +51,10 @@ function post(data, key) {
   };
 }
 export async function generate(job, key, save, path, sourcePath) {
+  // The key follows the provider and the endpoint follows the model.
+  if (MODEL_PROVIDERS[job.model] !== (job.provider || "grok")) {
+    throw Error("This model does not belong to the selected provider.");
+  }
   if (!key) throw Error("Connect the selected provider in Accounts.");
   if (job.model === "synthesia-video") return generateSynthesia(job, key, save, path);
   if (job.model === "ltx-video") return generateLtx(job, key, save, path);
@@ -57,7 +72,7 @@ export async function generate(job, key, save, path, sourcePath) {
         }
       : { aspect_ratio };
     const result = await (
-      await request(
+      await providerRequest(
         grok + (job.sourceId ? "/edits" : "/generations"),
         job.sourceId
           ? post(
@@ -81,28 +96,14 @@ export async function generate(job, key, save, path, sourcePath) {
   }
   for (let i = 0; i < 360; i++) {
     const result = await (
-      await request(grok + "/" + encodeURIComponent(job.request), {
+      await providerRequest(grok + "/" + encodeURIComponent(job.request), {
         headers: auth(key),
       })
     ).json();
     if (result.status === "done") {
-      const url = new URL(result.video.url);
-      if (
-        url.protocol !== "https:" ||
-        result.video.respect_moderation === false
-      )
+      if (result.video.respect_moderation === false)
         throw Error("Video unavailable.");
-      const r = await request(url, { signal: AbortSignal.timeout(300000) });
-      try {
-        await pipeline(
-          r.body,
-          createWriteStream(path + ".part", { mode: 0o600 }),
-        );
-        await rename(path + ".part", path);
-      } finally {
-        await rm(path + ".part", { force: true });
-      }
-      return;
+      return downloadVideo(result.video.url, path);
     }
     if (
       !["pending", "processing", "queued", "in_progress"].includes(
@@ -119,21 +120,9 @@ export async function generate(job, key, save, path, sourcePath) {
   throw Error("Still waiting for Grok. Resume to check again.");
 }
 
-async function downloadVideo(url, path) {
-  const target = new URL(url);
-  if (target.protocol !== "https:") throw Error("Provider returned an unsafe video URL.");
-  const r = await request(target, { signal: AbortSignal.timeout(300000) });
-  try {
-    await pipeline(r.body, createWriteStream(path + ".part", { mode: 0o600 }));
-    await rename(path + ".part", path);
-  } finally {
-    await rm(path + ".part", { force: true });
-  }
-}
-
 async function generateSynthesia(job, key, save, path) {
   if (!job.request) {
-    const created = await (await request(synthesia, {
+    const created = await (await providerRequest(synthesia, {
       method: "POST",
       headers: { Authorization: key, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -147,7 +136,7 @@ async function generateSynthesia(job, key, save, path) {
     save();
   }
   for (let i = 0; i < 360; i++) {
-    const result = await (await request(synthesia + "/" + encodeURIComponent(job.request), { headers: { Authorization: key } })).json();
+    const result = await (await providerRequest(synthesia + "/" + encodeURIComponent(job.request), { headers: { Authorization: key } })).json();
     if (result.status === "complete") {
       if (!result.download) throw Error("Synthesia completed without a download URL.");
       return downloadVideo(result.download, path);
@@ -160,7 +149,7 @@ async function generateSynthesia(job, key, save, path) {
 
 async function generateLtx(job, key, save, path) {
   if (!job.request) {
-    const created = await (await request(ltx, {
+    const created = await (await providerRequest(ltx, {
       ...post({ prompt: job.prompt, model: job.ltxModel || "ltx-2-5-fast", duration: job.duration, resolution: job.resolution === "1080p" ? "1920x1080" : job.resolution === "480p" ? "854x480" : "1280x720" }, key),
     })).json();
     if (!created.id) throw Error("LTX did not return a job ID.");
@@ -168,7 +157,7 @@ async function generateLtx(job, key, save, path) {
     save();
   }
   for (let i = 0; i < 360; i++) {
-    const result = await (await request(ltx + "/" + encodeURIComponent(job.request), { headers: auth(key) })).json();
+    const result = await (await providerRequest(ltx + "/" + encodeURIComponent(job.request), { headers: auth(key) })).json();
     if (["completed", "complete", "succeeded"].includes(result.status)) {
       const url = result.video_url || result.video?.url || result.output?.url;
       if (!url) throw Error("LTX completed without a video URL.");
@@ -280,6 +269,15 @@ export async function connect(client, open, api) {
   } finally {
     complete(false);
   }
+}
+// Ends the whole permission at Google, on every computer that uses it.
+export async function revokeGoogle(refreshToken) {
+  await request("https://oauth2.googleapis.com/revoke", {
+    method: "POST",
+    body: new URLSearchParams({ token: refreshToken }),
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
+  });
 }
 export function metadata(job) {
   const { title, description, kids, visibility, when } = job;

@@ -19,6 +19,7 @@ import {
 import { StatusPanel } from "./status-panel";
 import {
   backupNote,
+  replaceWarning,
   signOutAction,
   signOutWarning,
   type StorageUsage,
@@ -41,6 +42,7 @@ import {
   savedSetupStep,
   type SetupStep,
 } from "./setup-flow";
+import { ErrorBoundary } from "./error-boundary";
 import { useCallback, useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -205,11 +207,15 @@ type Snapshot = {
   syncError?: string;
   restoring?: boolean;
   restored?: number;
+  // The revision at which the library was last removed from this computer.
+  wiped?: number;
   storage?: StorageUsage | null;
   unsaved?: number;
   cloudFull?: boolean;
-  // Set when signing out was refused: videos it would delete for good.
+  // Set when signing out or in was refused: videos it would delete for good.
   discard?: number;
+  // Whose library signing in would remove from this computer.
+  owner?: string;
   chats?: ChatRecord[];
   saved?: string[];
   activeChat?: string;
@@ -623,7 +629,10 @@ function App() {
       first && !state.saved?.length
         ? load<string[]>("saved", [])
         : state.saved || [];
-    const signedOut = !first && !state.cloud && !incoming.length;
+    const signedOut =
+      !first &&
+      (adopted.current < (state.wiped ?? 0) ||
+        (!state.cloud && !incoming.length));
     // Chats saved too late to be part of this snapshot.
     const late = signedOut
       ? []
@@ -982,6 +991,7 @@ function App() {
     setAuthPage("signin");
     setRemoving("");
     setTerm("never");
+    setReplacing(undefined);
     setModal(name);
   };
   const go = (name: string) => {
@@ -1090,7 +1100,7 @@ function App() {
       if (next) setData(next);
       if (
         next &&
-        !next.discard &&
+        next.discard === undefined &&
         (action === "login" || action === "register" || action === "logout")
       ) {
         setSourceId("");
@@ -1111,6 +1121,7 @@ function App() {
       setDiscard(next.discard ?? 0);
       show(next.discard ? "Sign out?" : "");
     });
+  const [replacing, setReplacing] = useState<{ owner: string; lost: number }>();
   const count = form.prompt.split(/\n\s*\n/).filter((s) => s.trim()).length;
   const rateMap: Record<string, Record<string, number>> = {
     [model]: { "480p": 0.08, "720p": 0.14, "1080p": 0.25 },
@@ -1355,6 +1366,12 @@ function App() {
                     <Unlink />
                   </Button>
                 )}
+                {removing === item.id && provider === "youtube" && (
+                  <small className="removal">
+                    This also disconnects this Google account from AutoPush on
+                    your other computers.
+                  </small>
+                )}
                 {removing === item.id && (
                   <div className="row removal">
                     <Button variant="ghost" onClick={() => setRemoving("")}>
@@ -1395,22 +1412,38 @@ function App() {
   function authForm(done: () => void) {
     const openPage = (page: typeof authPage) => {
       setError("");
+      setReplacing(undefined);
       setAuthPage(page);
     };
+    const signedIn = ({ discard, owner = "" }: Snapshot) => {
+      if (discard === undefined) {
+        done();
+      } else {
+        setReplacing({ owner, lost: discard });
+      }
+    };
+    const accepted = { discard: replacing?.lost };
     const { action, value, label, working, next } = {
       signin: {
         action: "login",
-        value: { email: accountEmail, password },
-        label: "Sign in",
+        value: { email: accountEmail, password, ...accepted },
+        label: replacing ? "Remove library and sign in" : "Sign in",
         working: "Signing in…",
-        next: done,
+        next: signedIn,
       },
       signup: {
         action: "register",
-        value: { email: accountEmail, password, name: nickname },
-        label: "Create AutoPush account",
+        value: {
+          email: accountEmail,
+          password,
+          name: nickname,
+          ...accepted,
+        },
+        label: replacing
+          ? "Remove library and create account"
+          : "Create AutoPush account",
         working: "Creating account…",
-        next: done,
+        next: signedIn,
       },
       forgot: {
         action: "recover",
@@ -1456,7 +1489,10 @@ function App() {
               type="email"
               autoComplete="username"
               value={accountEmail}
-              onChange={(e) => setAccountEmail(e.target.value)}
+              onChange={(e) => {
+                setAccountEmail(e.target.value);
+                setReplacing(undefined);
+              }}
             />
           </Field>
           {authPage === "reset" && (
@@ -1482,7 +1518,16 @@ function App() {
               onChange={setPassword}
             />
           )}
-          <Button type="submit" disabled={busy || !data.cloudReady}>
+          {replacing && (
+            <p className="error auth-error" role="alert">
+              {replaceWarning(replacing.owner, replacing.lost)}
+            </p>
+          )}
+          <Button
+            type="submit"
+            variant={replacing ? "destructive" : "default"}
+            disabled={busy || !data.cloudReady}
+          >
             {pending === action ? working : label}
           </Button>
           {authPage === "signin" ? (
@@ -2639,4 +2684,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
+);

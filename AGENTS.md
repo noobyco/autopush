@@ -34,8 +34,11 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `desktop/api.mjs` | Backend client for sign in, recovery and Google OAuth |
 | `desktop/cloud.mjs` | Storage through the backend, plus a local folder store for offline development |
 | `desktop/backup.mjs` | Backup and restore of the library, including merge rules |
+| `desktop/library.mjs` | Checks every library read from the cloud vault or `studio.json` |
+| `desktop/video-download.mjs` | Safe download of finished videos from a provider |
+| `desktop/window.mjs` | Application menu and which local files the window may load |
 | `desktop/crypto.mjs`, `desktop/recovery.mjs` | Vault and clip encryption, password reset |
-| `desktop/storage.mjs` | Cloud usage, which videos are not backed up, and what signing out would delete |
+| `desktop/storage.mjs` | Cloud usage, which videos are not backed up, what signing out would delete, and cloud copies still to delete |
 | `desktop/downloads.mjs`, `desktop/sync-timer.mjs` | Background clip downloads and sync timing |
 | `desktop/updates.mjs` | In-app updater |
 | `src/main.tsx` | App shell (sidebar, header, tabs), Studio and dialogs |
@@ -52,6 +55,7 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `src/dot-field.tsx` | Dot animation for videos that are generating or downloading |
 | `src/preferences.tsx`, `src/general-settings.tsx`, `src/connection-settings.tsx` | Settings pages |
 | `src/app-updates.tsx` | Update badge, popover and About page |
+| `src/error-boundary.tsx` | Screen shown when the interface crashes |
 | `src/components/ui/` | Shared components. Reuse these before writing a new one |
 | `src/index.css`, `src/themes.json`, `src/studio.css` | Theme tokens, themes and layout |
 | `pages/` | Public website and the Linux install script |
@@ -60,7 +64,7 @@ How data moves:
 
 - The interface calls `window.studio.call(action, value)`. The main process answers and sends full snapshots on the `update` channel.
 - The app opens at once and restores the library in the background. Actions not listed in `IMMEDIATE_ACTIONS` wait for that restore.
-- Local state is `studio.json`, with videos in `clips/`, both in Electron's `userData` folder. Provider keys and YouTube tokens stay on the computer and are never uploaded.
+- Local state is `studio.json`. It also records `owner`, the account the library belongs to, and `deletions`, the cloud copies still to delete. It is stored with videos in `clips/`, both in Electron's `userData` folder. Provider keys and YouTube tokens stay on the computer and are never uploaded.
 
 ## Commands
 
@@ -74,6 +78,7 @@ How data moves:
 | `npm run package` | Build an unsigned app for this computer in `out/` |
 
 - Set `AUTOPUSH_API_URL` in `.env` to use a backend during development. Without it, the app uses a local folder store.
+- `tests/app-harness.mjs` runs the real `desktop/main.mjs` without Electron. Use it to test IPC actions.
 - Launch Electron with a temporary `--user-data-dir` when testing, so that you never touch a real library.
 
 ## Branches and releases
@@ -88,6 +93,10 @@ How data moves:
 - The backend sets the storage limit per user. Read it from `GET /storage/usage`, and never write the number in the app. An older backend has no such route, so the bar is hidden.
 - Never delete a video that has no cloud copy without asking the user.
 - Keep vault encryption settings unchanged unless every released version can still open the vault.
+- A new job field must be added to `JOB_FIELDS` in `desktop/library.mjs`, or it is lost on the next start or restore.
+- Jobs from the cloud vault never start by themselves.
+- Requests to the backend and to provider APIs never follow redirects, because a redirect could carry a password, token or key to another host.
+- Sign out calls `POST /auth/logout`. An older backend answers 404, which is fine.
 - Never put a secret in the app. It ships only the public backend URL.
 - Validate everything that comes from the interface, the cloud vault or a provider before using it.
 

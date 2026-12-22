@@ -227,8 +227,9 @@ export function uploadthingStore(token) {
       const keys = (await list())
         .filter((f) => sameBackup(f, id) && f.key)
         .map((f) => f.key);
-      if (keys.length)
-        await request("/v6/deleteFiles", { fileKeys: keys }).catch(() => {});
+      if (keys.length) {
+        await request("/v6/deleteFiles", { fileKeys: keys });
+      }
     },
   };
 }
@@ -243,6 +244,9 @@ function usageFrom(json) {
 export function remoteStore(baseUrl, getToken = () => "") {
   const clean = String(baseUrl || "").trim().replace(/\/+$/, "");
   if (!clean) return { ready: false, kind: "remote" };
+  function request(path, options) {
+    return fetch(clean + path, { ...options, redirect: "error" });
+  }
   function authHeaders(extra = {}) {
     const token = getToken?.() || "";
     return {
@@ -262,8 +266,8 @@ export function remoteStore(baseUrl, getToken = () => "") {
     ready: true,
     kind: "remote",
     async put(id, bytes, name, type) {
-      const res = await fetch(
-        `${clean}/storage/object/${encodeURIComponent(id)}`,
+      const res = await request(
+        `/storage/object/${encodeURIComponent(id)}`,
         {
           method: "PUT",
           headers: authHeaders({
@@ -281,8 +285,8 @@ export function remoteStore(baseUrl, getToken = () => "") {
       return usageFrom(json.usage);
     },
     async get(id) {
-      const res = await fetch(
-        `${clean}/storage/object/${encodeURIComponent(id)}`,
+      const res = await request(
+        `/storage/object/${encodeURIComponent(id)}`,
         {
           method: "GET",
           headers: authHeaders(),
@@ -296,8 +300,8 @@ export function remoteStore(baseUrl, getToken = () => "") {
       return Buffer.from(await res.arrayBuffer());
     },
     async files(prefix) {
-      const res = await fetch(
-        `${clean}/storage/files?prefix=${encodeURIComponent(prefix)}`,
+      const res = await request(
+        `/storage/files?prefix=${encodeURIComponent(prefix)}`,
         {
           method: "GET",
           headers: authHeaders(),
@@ -312,7 +316,7 @@ export function remoteStore(baseUrl, getToken = () => "") {
     },
     // Null if the backend does not report usage.
     async usage() {
-      const res = await fetch(`${clean}/storage/usage`, {
+      const res = await request("/storage/usage", {
         method: "GET",
         headers: authHeaders(),
         signal: AbortSignal.timeout(60000),
@@ -324,11 +328,14 @@ export function remoteStore(baseUrl, getToken = () => "") {
       return usageFrom(await res.json());
     },
     async remove(id) {
-      await fetch(`${clean}/storage/object/${encodeURIComponent(id)}`, {
+      const res = await request(`/storage/object/${encodeURIComponent(id)}`, {
         method: "DELETE",
         headers: authHeaders(),
         signal: AbortSignal.timeout(60000),
-      }).catch(() => {});
+      });
+      if (!res.ok && res.status !== 404) {
+        throw await responseError(res, "Could not delete backup");
+      }
     },
   };
 }

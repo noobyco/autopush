@@ -88,6 +88,6 @@ export async function completeReset(store, email, code, password) {
   const opened = unpackVault(packed, next);
   await saveWrap(store, address, opened.key);
   await store.remove(resetFile(address)).catch(() => {});
-  await sendMail({ to: address, ...loginUpdatedMessage(address, next) });
+  await sendMail({ to: address, ...loginUpdatedMessage(address) });
   return { email: address, name: data.name };
 }
