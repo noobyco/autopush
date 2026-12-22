@@ -1,12 +1,18 @@
+import { LOGO_YAW } from "./mascot-body.ts";
+
 // One unit is the width of the logo. The mascot stands on y = 0 and y points up.
 
 const rest = {
   x: 0,
   y: 0,
   rot: 0,
+  // Turns the head: yaw to the right, pitch down. At 0 it faces as in the logo.
+  yaw: 0,
+  pitch: 0,
   squash: 0,
   thin: 1,
   tail: 0,
+  swing: 0,
   lean: 0,
   gazeX: 0,
   gazeY: 0,
@@ -54,6 +60,7 @@ type Move = {
 };
 
 const TURN = Math.PI * 2;
+const TO_VIEWER = -LOGO_YAW;
 
 export const moves = {
   enter: {
@@ -98,6 +105,18 @@ export const moves = {
   wave: {
     length: 2.5,
     tracks: {
+      yaw: [
+        [0, 0],
+        [0.3, TO_VIEWER],
+        [2, TO_VIEWER],
+        [2.45, 0],
+      ],
+      pitch: [
+        [0, 0],
+        [0.3, -0.12],
+        [2, -0.12],
+        [2.45, 0],
+      ],
       rot: [
         [0, 0],
         [0.3, 0.1],
@@ -158,6 +177,11 @@ export const moves = {
   jump: {
     length: 1.9,
     tracks: {
+      yaw: [
+        [0, 0],
+        [0.22, 0],
+        [0.62, TURN],
+      ],
       y: [
         [0, 0],
         [0.24, 0],
@@ -218,6 +242,13 @@ export const moves = {
   laser: {
     length: 2.6,
     tracks: {
+      pitch: [
+        [0, 0],
+        [0.8, -0.15],
+        [0.94, 0.12],
+        [1.8, 0.05],
+        [2.1, 0],
+      ],
       fierce: [
         [0, 0],
         [0.2, 1],
@@ -304,6 +335,14 @@ export const moves = {
   power: {
     length: 3,
     tracks: {
+      pitch: [
+        [0, 0],
+        [0.3, 0.25],
+        [0.82, 0.25],
+        [0.95, -0.2],
+        [2.2, -0.15],
+        [2.5, 0],
+      ],
       squash: [
         [0, 0],
         [0.3, -0.2],
@@ -456,6 +495,15 @@ export const moves = {
   melt: {
     length: 2.8,
     tracks: {
+      yaw: [
+        [0, 0],
+        [0.7, 0],
+        [0.85, -1.1],
+        [1.1, -1.1],
+        [1.25, 0.2],
+        [1.45, 0.2],
+        [1.55, 0],
+      ],
       squash: [
         [0, 0],
         [0.55, -0.7],
@@ -478,15 +526,6 @@ export const moves = {
         [1.55, -0.6],
         [1.85, 0.5],
         [2.4, 0],
-      ],
-      gazeX: [
-        [0, 0],
-        [0.7, 0],
-        [0.8, -1],
-        [1.05, -1],
-        [1.15, 1],
-        [1.4, 1],
-        [1.5, 0],
       ],
       open: [
         [0, 1],
@@ -518,6 +557,18 @@ export const moves = {
   adore: {
     length: 2.6,
     tracks: {
+      yaw: [
+        [0, 0],
+        [0.25, TO_VIEWER],
+        [2.1, TO_VIEWER],
+        [2.55, 0],
+      ],
+      pitch: [
+        [0, 0],
+        [0.25, -0.2],
+        [2.1, -0.2],
+        [2.55, 0],
+      ],
       star: [
         [0, 0],
         [0.12, 0],
@@ -667,12 +718,13 @@ export function createMotion(
   let blink = 1.5;
   let talk = { from: 0, to: 0 };
   let glance = 0;
-  let look = { x: 0, y: 0, until: 0 };
+  // Where the head wants to turn while no move decides it.
+  let look = { yaw: 0, pitch: 0, until: 0 };
   const tail = new Spring(130, 9);
   const jelly = new Spring(420, 13);
   const lean = new Spring(160, 14);
-  const gazeX = new Spring(260, 30);
-  const gazeY = new Spring(260, 30);
+  const yaw = new Spring(75, 13);
+  const pitch = new Spring(75, 13);
 
   function start(move: MoveName) {
     const first = samplePose(move, 0);
@@ -680,7 +732,12 @@ export function createMotion(
     for (const channel of channels) {
       leftover[channel] = body[channel] - first[channel];
     }
-    leftover.rot = Math.atan2(Math.sin(leftover.rot), Math.cos(leftover.rot));
+    for (const angle of ["rot", "yaw"] as const) {
+      leftover[angle] = Math.atan2(
+        Math.sin(leftover[angle]),
+        Math.cos(leftover[angle]),
+      );
+    }
     if (move === "enter") {
       leftover = undefined;
     }
@@ -741,14 +798,20 @@ export function createMotion(
     jelly.step(0, dt);
     lean.step(-speedX * 0.06, dt);
 
-    if (clock > look.until) {
-      if (clock > glance) {
-        glance = clock + 1.2 + random() * 2.4;
-        look = { x: random() * 1.6 - 0.8, y: random() - 0.5, until: 0 };
-      }
+    if (clock > look.until && clock > glance) {
+      glance = clock + 1.4 + random() * 2.4;
+      look =
+        random() < 0.35
+          ? { yaw: 0, pitch: 0, until: 0 }
+          : {
+              yaw: TO_VIEWER - 0.6 + random() * 1.3,
+              pitch: random() * 0.7 - 0.38,
+              until: 0,
+            };
     }
-    gazeX.step(body.gazeX || look.x, dt);
-    gazeY.step(look.y, dt);
+    const goal = name ? { yaw: 0, pitch: 0 } : look;
+    yaw.step(goal.yaw, dt);
+    pitch.step(goal.pitch, dt);
 
     if (clock > blink + 0.2) {
       blink = clock + (random() < 0.2 ? 0.12 : 2 + random() * 3);
@@ -762,8 +825,12 @@ export function createMotion(
       squash:
         body.squash + jelly.value + 0.014 * Math.sin(clock * 2.6) * body.fade,
       lean: lean.value,
-      gazeX: gazeX.value,
-      gazeY: gazeY.value,
+      yaw: body.yaw + yaw.value,
+      pitch: body.pitch + pitch.value,
+      swing: clamp(-yaw.speed * 0.16, 0.7),
+      // The eyes arrive before the head does.
+      gazeX: clamp((goal.yaw - yaw.value) * 1.6, 1),
+      gazeY: clamp((goal.pitch - pitch.value) * 2, 1),
       open: Math.max(0.06, body.open * lids),
       mouth:
         clock > talk.from && clock < talk.to
@@ -805,7 +872,11 @@ export function createMotion(
       talk = { from: clock + delay, to: clock + delay + seconds };
     },
     lookAt(x: number, y: number) {
-      look = { x: clamp(x, 1), y: clamp(y, 1), until: clock + 2 };
+      look = {
+        yaw: TO_VIEWER + (x < 0 ? 0.6 : 0.8) * clamp(x, 1),
+        pitch: clamp(y, 1) * 0.42,
+        until: clock + 2,
+      };
     },
   };
 }

@@ -74,8 +74,8 @@ export function Mascot({ greeting }: { greeting?: string }) {
     const look = (event: PointerEvent) => {
       const box = button.getBoundingClientRect();
       life.lookAt(
-        (event.clientX - box.left - box.width * 0.7) / 260,
-        (event.clientY - box.top - box.height * 0.5) / 200,
+        (event.clientX - box.left - box.width * 0.6) / 320,
+        (event.clientY - box.top - box.height * 0.5) / 260,
       );
     };
     const fail = (event?: Event) => {

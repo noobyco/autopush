@@ -1,3 +1,10 @@
+import {
+  bodyFragment,
+  curlNodes,
+  EYES,
+  locate,
+  spinMatrix,
+} from "./mascot-body";
 import type { Effect, Pose } from "./mascot-motion";
 
 // The canvas shows this many logo widths, so the effects have room.
@@ -5,10 +12,6 @@ export const VIEW = 3.2;
 export const GROUND = 0.7;
 // The point of the logo image that stands on the ground.
 export const FOOT = { x: 0.55, y: 0.9 };
-const EYES = [
-  { x: 0.61, y: 0.527 },
-  { x: 0.861, y: 0.548 },
-];
 
 type Color = [number, number, number];
 // Sampled from the logo. The face uses only these. Effects may add pale, pink
@@ -36,85 +39,20 @@ vec4 project(vec2 world) {
 const bodyVertex = `#version 300 es
 in vec2 uv;
 out vec2 at;
-uniform vec4 place; // x, y, rotation, tail
+uniform vec4 place; // x, y, rotation
 uniform vec4 shape; // width, height, lean
 ${project}
 mat2 turn(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 void main() {
-  at = uv;
-  vec2 p = uv;
-  // The curl at the top left bends like a tail. Only what lies above this line
-  // belongs to it, so the back of the body stays still.
-  float above = smoothstep(0.0, 0.04, 0.47 - 0.46 * (uv.x - 0.12) - uv.y);
-  float bend = smoothstep(0.4, 0.06, uv.x) * above;
-  vec2 joint = vec2(0.34, 0.24);
-  p = joint + turn(place.w * bend) * (p - joint);
-  p = vec2(p.x - ${FOOT.x}, ${FOOT.y} - p.y);
+  at = vec2(mix(-0.25, 1.4, uv.x), mix(-0.35, 1.15, uv.y));
+  vec2 p = vec2(at.x - ${FOOT.x}, ${FOOT.y} - at.y);
   p.x += shape.z * p.y * p.y;
   p *= shape.xy;
   // A flattened mascot spreads at the bottom, like a drop.
-  p.x *= 1.0 + max(0.0, 0.7 - shape.y) * (1.0 - uv.y * -0.3) * 0.5;
+  p.x *= 1.0 + max(0.0, 0.7 - shape.y) * (1.0 + at.y * 0.3) * 0.5;
   vec2 middle = vec2(0.0, 0.42 * shape.y);
   p = middle + turn(place.z) * (p - middle);
   gl_Position = project(p + place.xy);
-}`;
-
-const bodyFragment = `#version 300 es
-precision highp float;
-${palette}
-in vec2 at;
-out vec4 color;
-uniform sampler2D body;
-uniform vec4 eyes; // gaze x, gaze y, open, happy
-uniform vec4 mood; // fierce, star, shine, charge
-uniform vec4 face; // mouth, blush, ghost, fade
-float cover(float d) { return smoothstep(0.7, -0.7, d / fwidth(d)); }
-float star(vec2 p, float r) {
-  float a = atan(p.x, -p.y), n = 6.2831853 / 5.0;
-  a = mod(a + n / 2.0, n) - n / 2.0;
-  vec2 q = length(p) * vec2(cos(a), abs(sin(a)));
-  return dot(q - vec2(r, 0), normalize(vec2(0.62, 1.0)));
-}
-void eye(inout vec3 c, vec2 center, vec2 radius, vec2 axis, float inner) {
-  vec2 d = at - center - eyes.xy * vec2(0.022, 0.018);
-  // The round eye closes before the happy one opens, so they never overlap.
-  float lid = max(0.02, eyes.z * smoothstep(0.55, 0.0, eyes.w));
-  // The eyes are tilted, but the lids close level.
-  axis = normalize(mix(vec2(1, 0), axis, min(lid, 1.0)));
-  vec2 e = vec2(dot(d, axis), dot(d, vec2(-axis.y, axis.x))) / radius;
-  float ball = (length(vec2(e.x, e.y / lid)) - 1.0) * lid;
-  float brow = -1.0 + mood.x * (0.62 + 0.5 * e.x * inner);
-  ball = max(ball, brow - e.y);
-  float smile = max(abs(length(e - vec2(0, 0.42)) - 0.92) - 0.17, e.y - 0.28);
-  vec3 paint = mix(BLUE, CYAN,
-    smoothstep(-1.0, 0.75, e.y + 0.18 * e.x));
-  paint = mix(paint, GLOW, mood.w * smoothstep(1.3, 0.1, length(e)));
-  float shine = max(cover(length(e - vec2(-0.34, -0.42)) - 0.27),
-    cover(length(e - vec2(0.36, 0.4)) - 0.13));
-  paint = mix(paint, BLUE, mood.y * 0.85);
-  paint = mix(paint, vec3(1), shine * mood.z * (1.0 - mood.y));
-  paint = mix(paint, vec3(1), cover(star(e * vec2(1, 1.1), 0.76)) * mood.y);
-  c = mix(c, paint, eyes.w < 0.5 ? cover(ball) : cover(smile + 0.17 * smoothstep(1.0, 0.5, eyes.w)));
-  for (float i = -1.0; i < 2.0; i++) {
-    vec2 b = d - vec2(i * 0.026 - inner * 0.02, radius.y * 1.2);
-    b.x += b.y * 0.5;
-    c = mix(c, SKY, cover(max(abs(b.x) - 0.006, abs(b.y) - 0.017)) * face.y);
-  }
-}
-void main() {
-  vec4 skin = texture(body, at);
-  if (face.z > 0.0) {
-    color = vec4(SKY, 1) * skin.a * face.z;
-    return;
-  }
-  vec3 c = skin.rgb / max(skin.a, 0.001);
-  eye(c, vec2(0.6098, 0.5268), vec2(0.1182, 0.1352), vec2(0.917, 0.399), 1.0);
-  eye(c, vec2(0.8609, 0.5482), vec2(0.0689, 0.0935), vec2(0.969, 0.247), -1.0);
-  vec2 m = (at - vec2(0.752, 0.655) - eyes.xy * 0.012) / vec2(0.044, 0.078 * max(face.x, 0.01));
-  float lips = max(length(m) - 1.0, -m.y);
-  c = mix(c, mix(GLOW, BLUE, cover(length(m - vec2(0, 1.0)) - 0.62)),
-    cover(lips) * smoothstep(0.05, 0.2, face.x));
-  color = vec4(c, 1) * skin.a * face.w;
 }`;
 
 const auraVertex = `#version 300 es
@@ -289,7 +227,7 @@ function compile(
   };
 }
 
-const CELLS = 56;
+const CELLS = 16;
 const SPRITE_SIZE = 10;
 
 export function createScene(
@@ -301,7 +239,7 @@ export function createScene(
     return;
   }
   const gl = context;
-  const body = compile(gl, bodyVertex, bodyFragment, ["uv"]);
+  const body = compile(gl, bodyVertex, bodyFragment(palette), ["uv"]);
   const aura = compile(gl, auraVertex, auraFragment, ["uv"]);
   const sprites = compile(gl, spriteVertex, spriteFragment, [
     "world",
@@ -562,14 +500,14 @@ export function createScene(
         });
       }
     },
-    gather({ x, y }) {
+    gather(pose) {
       for (let index = 0; index < 9; index++) {
-        const eye = EYES[index % 2];
+        const eye = locate(EYES[index % 2], pose);
         const angle = spread(0, Math.PI * 2);
         const life = spread(0.28, 0.42);
         const reach = spread(0.4, 0.75);
-        const targetX = x + eye.x - FOOT.x;
-        const targetY = y + FOOT.y - eye.y;
+        const targetX = pose.x + eye.x - FOOT.x;
+        const targetY = pose.y + FOOT.y - eye.y;
         add({
           kind: 1,
           x: targetX + Math.cos(angle) * reach,
@@ -741,9 +679,12 @@ export function createScene(
       pose.x + tremble * Math.sin(clock * 97),
       pose.y + tremble * Math.sin(clock * 83 + 1),
       pose.rot,
-      pose.tail,
+      0,
     );
     gl.uniform4f(body.at("shape"), width, height, pose.lean, 0);
+    gl.uniformMatrix3fv(body.at("spin"), false, spinMatrix(pose));
+    gl.uniform4fv(body.at("nodes"), curlNodes(pose));
+    gl.uniform1f(body.at("bend"), pose.tail);
     gl.uniform4f(
       body.at("eyes"),
       pose.gazeX,
@@ -805,7 +746,8 @@ export function createScene(
       const front: Sprite[] = [];
       if (pose.beam > 0.01) {
         const target = beamTarget(pose);
-        for (const [index, eye] of EYES.entries()) {
+        for (const [index, place] of EYES.entries()) {
+          const eye = locate(place, pose);
           const x = pose.x + eye.x - FOOT.x;
           const y = pose.y + FOOT.y - eye.y;
           const endX = target + index * 0.05;

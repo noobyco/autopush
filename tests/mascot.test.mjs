@@ -19,7 +19,9 @@ test("every move ends in the resting pose", () => {
   for (const name of names) {
     const end = samplePose(name, moves[name].length);
     // A full turn looks the same as no turn.
-    end.rot = Math.round((end.rot % (Math.PI * 2)) * 1e6) / 1e6 || 0;
+    for (const angle of ["rot", "yaw"]) {
+      end[angle] = Math.round((end[angle] % (Math.PI * 2)) * 1e6) / 1e6 || 0;
+    }
     // Where the beam points does not matter while it is off.
     end.aim = 0;
     assert.deepEqual(end, rest, name);
@@ -29,7 +31,10 @@ test("every move ends in the resting pose", () => {
 test("a move can interrupt any other without a jump", () => {
   for (const from of names) {
     for (const to of names.filter((name) => name !== "enter")) {
-      const motion = createMotion(() => {}, () => 0.5);
+      const motion = createMotion(
+        () => {},
+        () => 0.5,
+      );
       motion.play(from);
       record(motion, moves[from].length / 2);
       const before = motion.pose;
