@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
 
@@ -28,6 +28,16 @@ export function useGeneral() {
   return { values, change };
 }
 export const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
+export function isSendKey(e: KeyboardEvent, send: string) {
+  const modified = modifier === "⌘" ? e.metaKey : e.ctrlKey;
+  return (
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    !e.altKey &&
+    (send === "enter" ? !e.ctrlKey && !e.metaKey : modified) &&
+    !e.nativeEvent.isComposing
+  );
+}
 export function GeneralSettings({
   values,
   change,

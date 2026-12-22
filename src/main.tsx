@@ -1,6 +1,11 @@
 import { Clip } from "./clip-player";
 import { About, UpdateBadge, useUpdates } from "./app-updates";
-import { GeneralSettings, modifier, useGeneral } from "./general-settings";
+import {
+  GeneralSettings,
+  isSendKey,
+  modifier,
+  useGeneral,
+} from "./general-settings";
 import { ConnectionSettings } from "./connection-settings";
 import grokIcon from "./assets/providers/grok.svg";
 import synthesiaIcon from "./assets/providers/synthesia.svg";
@@ -18,7 +23,16 @@ import {
   signOutWarning,
   type StorageUsage,
 } from "./storage-usage";
-import { DotField } from "./dot-field";
+import {
+  ClipDownload,
+  RenderPreview,
+  initial,
+  stateLabel,
+  type Form,
+  type Job,
+} from "./video-job";
+import { LibraryView } from "./library-view";
+import { EditorView } from "./editor-view";
 import { useCallback, useMemo, useRef, useId, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -40,12 +54,9 @@ import {
   Bookmark,
   BookmarkCheck,
   Trash2,
-  FolderOpen,
   Play,
   Pause,
-  RotateCw,
   Upload,
-  ExternalLink,
   Plus,
   ArrowRight,
   X,
@@ -77,13 +88,6 @@ import {
 } from "@/components/ui/input-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import {
-  Empty,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-  EmptyDescription,
-} from "@/components/ui/empty";
 import { Separator } from "@/components/ui/separator";
 import {
   Dialog,
@@ -191,38 +195,6 @@ function pickGreeting(fullName?: string): [string, string] {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 const model = grokModel;
-const initial = {
-  plan: "Free",
-  prompt: "",
-  model,
-  duration: 8,
-  aspect_ratio: "9:16",
-  resolution: "720p",
-  auto: false,
-  title: "",
-  description: "#Shorts",
-  visibility: "private",
-  kids: "",
-  when: "",
-  interval: 60,
-};
-type Form = typeof initial;
-type Job = Omit<Form, "kids"> & {
-  sourceId?: string;
-  image?: string;
-  id: string;
-  state: string;
-  local?: boolean;
-  download?: "pending" | "failed";
-  video?: string;
-  created: number;
-  error?: string;
-  channelName?: string;
-  chatId?: string;
-  grokName?: string;
-  resuming?: boolean;
-  uploadStarted?: boolean;
-};
 type ChatRecord = {
   id: string;
   title?: string;
@@ -406,33 +378,6 @@ function draftForm(draft?: Partial<Form>): Form {
 }
 function sameDraft(a?: Partial<Form>, b?: Partial<Form>) {
   return JSON.stringify(draftForm(a)) === JSON.stringify(draftForm(b));
-}
-function RenderPreview({ job, children }: { job: Job; children: ReactNode }) {
-  const ratio = (job.aspect_ratio || "9:16").replace(":", " / ");
-  return (
-    <div
-      className="render-preview"
-      role="status"
-      style={{
-        width: "min(100%, 370px, calc(38dvh * " + ratio + "))",
-        aspectRatio: ratio,
-      }}
-    >
-      <DotField seed={job.id} />
-      <span className="sr-only">{children}</span>
-    </div>
-  );
-}
-// Stands in for the player while a backed-up video is not on this computer.
-function ClipDownload({ job }: { job: Job }) {
-  if (job.download === "failed") {
-    return (
-      <p className="clip-missing">
-        This video could not be downloaded. Use Restore from cloud to try again.
-      </p>
-    );
-  }
-  return <RenderPreview job={job}>Downloading video…</RenderPreview>;
 }
 function SecretField({
   id,
@@ -822,6 +767,10 @@ function App() {
     setArchived(false);
     show();
   }
+  function openChat(id: string) {
+    selectChat(id);
+    setTab("Studio");
+  }
   function newChat() {
     if (
       !thread.length &&
@@ -829,10 +778,10 @@ function App() {
       !chats.get(activeId)?.title &&
       !frame
     ) {
-      selectChat(activeId);
+      openChat(activeId);
       return;
     }
-    selectChat(crypto.randomUUID());
+    openChat(crypto.randomUUID());
   }
   const visibleChats = [...chats.values()]
     .filter(
@@ -981,7 +930,7 @@ function App() {
                 className="chat-name"
                 onClick={() => {
                   if (c.archived) saveChat(c.id, { archived: false });
-                  selectChat(c.id);
+                  openChat(c.id);
                 }}
               >
                 <span className="truncate">{titleOf(c)}</span>
@@ -1053,9 +1002,7 @@ function App() {
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [tab, thread.at(-1)?.id, thread.at(-1)?.state]);
-  const [limit, setLimit] = useState(30);
-  const [query, setQuery] = useState(""),
-    [selected, setSelected] = useState<Job>();
+  const [selected, setSelected] = useState<Job>();
   const update = (v: Partial<Form>) => setForm((prev) => ({ ...prev, ...v }));
   const show = (name = "") => {
     setError("");
@@ -1070,15 +1017,8 @@ function App() {
     setModal(name);
   };
   const go = (name: string) => {
-    if (name === "Library" && tab === "Library") {
-      show();
-      return;
-    }
     show();
-    setLimit(30);
     setTab(name);
-    setQuery("");
-    window.scrollTo(0, 0);
   };
   useEffect(() => {
     const off = window.studio.subscribe(setData);
@@ -1184,7 +1124,6 @@ function App() {
   ).toFixed(2);
   const [sourceId, setSourceId] = useState("");
   const [instruction, setInstruction] = useState("");
-  const [editModel, setEditModel] = useState("grok-imagine-video");
   const clips = data.jobs.filter((j) => j.local);
   const source = clips.find((j) => j.id === sourceId);
   function openEditor(j: Job) {
@@ -1192,15 +1131,7 @@ function App() {
     setInstruction("");
     go("Editor");
   }
-  const library = tab === "Library";
-  const results = data.jobs.filter(
-    (j) =>
-      (j.local || j.download) &&
-      [j.prompt, j.state, j.title]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
+  const videos = data.jobs.filter((j) => j.local || j.download);
   const isSaved = saved.includes(form.prompt);
   function toggleSave(p: string) {
     const next = saved.includes(p)
@@ -1598,28 +1529,9 @@ function App() {
   );
   return (
     <>
-      {!isSettings(tab) && tab !== "Studio" && (
-        <header>
-          <div className="bar">
-            <div className="brand">
-              <img src={mark} width={26} height={26} alt="" />
-              AutoPush
-            </div>
-            {navTabs}
-          </div>
-        </header>
-      )}
       <main
-        data-status-open={tab === "Studio" && statusOpen ? "true" : undefined}
-        className={
-          isSettings(tab)
-            ? "settings-main"
-            : tab === "Studio"
-              ? "workspace"
-              : library
-                ? "library"
-                : ""
-        }
+        data-status-open={!isSettings(tab) && statusOpen ? "true" : undefined}
+        className={isSettings(tab) ? "settings-main" : "workspace"}
       >
         {isSettings(tab) ? (
           <Preferences page={tab} go={go} modal={modal} hasUpdate={!!updates?.version}>
@@ -1785,7 +1697,7 @@ function App() {
             )}
             {!modal && tab !== "Providers" && tab !== "Accounts" && notice}
           </Preferences>
-        ) : tab === "Studio" ? (
+        ) : (
           <>
             <div
               className={panel ? "rail" : "rail collapsed"}
@@ -1850,7 +1762,9 @@ function App() {
             </div>
             <div
               className="chat"
-              data-empty={thread.length === 0 ? "true" : undefined}
+              data-empty={
+                tab === "Studio" && thread.length === 0 ? "true" : undefined
+              }
             >
               <div className="row chat-header">
                 <Button
@@ -1863,7 +1777,15 @@ function App() {
                 >
                   <PanelLeft />
                 </Button>
-                <strong>{titleOf(chats.get(activeId)!)}</strong>
+                <strong>
+                  {tab === "Studio" ? titleOf(chats.get(activeId)!) : tab}
+                </strong>
+                {tab === "Library" && (
+                  <span className="header-count">
+                    {videos.length}
+                    <span className="sr-only"> videos</span>
+                  </span>
+                )}
                 <div className="chat-header-right">
                   {(data.paused ||
                     data.jobs.some(
@@ -1898,319 +1820,384 @@ function App() {
                   </TooltipButton>
                 </div>
               </div>
-              <div className="messages" ref={scroll}>
-                <div className="thread">
-                  {thread.length === 0 ? (
-                    <div className="welcome">
-                      <WelcomeLogo />
-                      <h1>{greeting[0]}</h1>
-                      <p>{greeting[1]}</p>
-                      {preferences.suggestions && <div className="inspire">
-                        {[
-                          "Mars launch",
-                          "Floating greenhouse",
-                          "Paper ocean",
-                        ].map((label, i) => (
-                          <Button
-                            key={label}
-                            variant="outline"
-                            onClick={() => update({ prompt: ideas[i] })}
-                          >
-                            {label}
-                          </Button>
-                        ))}
-                      </div>}
-                    </div>
-                  ) : (
-                    <>
-                      {thread.map((j) => (
-                        <div className="exchange" key={j.id}>
-                          <div className="bubble">{j.prompt}</div>
-                          <div className="reply">
-                            <Sparkles />
-                            <strong>
-                              {j.sourceId
-                                  ? "Grok Imagine · Edit"
-                                  : j.model === "synthesia-video" ? "Synthesia"
-                                  : j.model === "ltx-video" ? "LTX Video"
-                                  : j.model?.endsWith("lite")
-                                    ? "Grok Imagine 1.5 Lite"
-                                    : "Grok Imagine 1.5"}
-                            </strong>
-                            <Badge variant="secondary">
-                              {j.state === "Queued"
-                                  ? data.paused
-                                    ? "Paused"
-                                    : "Waiting"
-                                  : j.state}
-                            </Badge>
-                          </div>
-                          {!j.local &&
-                            !j.download &&
-                            ["Generating", "Queued"].includes(j.state) && (
-                              <RenderPreview job={j}>
-                                {j.state === "Queued"
-                                  ? data.paused
-                                    ? "Generation paused"
-                                    : "Waiting to start"
-                                  : j.sourceId
-                                    ? "Editing video…"
-                                    : "Generating video…"}
-                              </RenderPreview>
-                            )}
-                          {j.local && <Clip job={j} />}
-                          {j.download && <ClipDownload job={j} />}
-                          {j.error && <p className="error">{j.error}</p>}
-                          <div className="actions wrap">
-                            {j.local && (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => go("Library")}
-                                >
-                                  Open library <ArrowRight />
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => openEditor(j)}
-                                >
-                                  <WandSparkles />
-                                  Edit
-                                </Button>
-                              </>
-                            )}
-                            {j.state === "Queued" && !j.uploadStarted && (
+              {tab === "Library" ? (
+                <LibraryView
+                  jobs={videos}
+                  paused={data.paused}
+                  restoring={!!data.restoring}
+                  time={videoTime}
+                  notice={!modal && notice}
+                  call={call}
+                  onEdit={openEditor}
+                  onUpload={(j) => {
+                    setSelected(j);
+                    update({
+                      title: j.title,
+                      description: j.description || "#Shorts",
+                      visibility: "private",
+                      kids: "",
+                      auto: false,
+                    });
+                    show("Upload video");
+                  }}
+                  onReuse={(j) => {
+                    setFrame(undefined);
+                    update({
+                      prompt: j.prompt,
+                      duration: j.duration || initial.duration,
+                      model: j.sourceId ? model : j.model || model,
+                      aspect_ratio:
+                        j.image || j.sourceId
+                          ? "9:16"
+                          : j.aspect_ratio || "9:16",
+                      resolution: j.resolution || initial.resolution,
+                      auto: false,
+                      title: "",
+                    });
+                    go("Studio");
+                  }}
+                  onDelete={(j) => {
+                    setSelected(j);
+                    show("Delete local job?");
+                  }}
+                  onOpenStudio={() => go("Studio")}
+                />
+              ) : tab === "Editor" ? (
+                <EditorView
+                  clips={clips}
+                  source={source}
+                  onSource={setSourceId}
+                  instruction={instruction}
+                  onInstruction={setInstruction}
+                  grok={grok}
+                  busy={busy}
+                  send={preferences.send}
+                  time={videoTime}
+                  notice={!modal && notice}
+                  onGenerate={(editModel) =>
+                    call(
+                      "enqueue",
+                      {
+                        sourceId: source?.id,
+                        model: editModel,
+                        prompt: instruction,
+                        grokId: grok?.id,
+                        chatId: activeId,
+                      },
+                      () => {
+                        setInstruction("");
+                        go("Studio");
+                      },
+                    )
+                  }
+                  onConnect={() => go("Providers")}
+                  onOpenStudio={() => go("Studio")}
+                />
+              ) : (
+                <>
+                  <div className="messages" ref={scroll}>
+                    <div className="thread">
+                      {thread.length === 0 ? (
+                        <div className="welcome">
+                          <WelcomeLogo />
+                          <h1>{greeting[0]}</h1>
+                          <p>{greeting[1]}</p>
+                          {preferences.suggestions && <div className="inspire">
+                            {[
+                              "Mars launch",
+                              "Floating greenhouse",
+                              "Paper ocean",
+                            ].map((label, i) => (
                               <Button
+                                key={label}
                                 variant="outline"
-                                onClick={() => call("cancel", { id: j.id })}
+                                onClick={() => update({ prompt: ideas[i] })}
                               >
-                                Cancel
+                                {label}
                               </Button>
-                            )}
-                            {!j.local &&
-                              !j.download &&
-                              j.state === "Failed" &&
-                              (j.resuming ? (
-                                <Button
-                                  variant="outline"
-                                  onClick={() => call("retry", { id: j.id })}
-                                >
-                                  Resume
-                                </Button>
-                              ) : j.sourceId ? (
-                                <Button
-                                  variant="outline"
-                                  onClick={() => {
-                                    setSourceId(j.sourceId!);
-                                    setInstruction(j.prompt);
-                                    go("Editor");
-                                  }}
-                                >
-                                  Review edit
-                                </Button>
+                            ))}
+                          </div>}
+                        </div>
+                      ) : (
+                        <>
+                          {thread.map((j) => (
+                            <div className="exchange" key={j.id}>
+                              <div className="bubble">{j.prompt}</div>
+                              <div className="reply">
+                                <Sparkles />
+                                <strong>
+                                  {j.sourceId
+                                      ? "Grok Imagine · Edit"
+                                      : j.model === "synthesia-video" ? "Synthesia"
+                                      : j.model === "ltx-video" ? "LTX Video"
+                                      : j.model?.endsWith("lite")
+                                        ? "Grok Imagine 1.5 Lite"
+                                        : "Grok Imagine 1.5"}
+                                </strong>
+                                <Badge variant="secondary">
+                                  {stateLabel(j, data.paused)}
+                                </Badge>
+                              </div>
+                              {!j.local &&
+                                !j.download &&
+                                ["Generating", "Queued"].includes(j.state) && (
+                                  <RenderPreview job={j}>
+                                    {j.state === "Queued"
+                                      ? data.paused
+                                        ? "Generation paused"
+                                        : "Waiting to start"
+                                      : j.sourceId
+                                        ? "Editing video…"
+                                        : "Generating video…"}
+                                  </RenderPreview>
+                                )}
+                              {j.local && <Clip job={j} />}
+                              {j.download && <ClipDownload job={j} />}
+                              {j.error && <p className="error">{j.error}</p>}
+                              <div className="actions wrap">
+                                {j.local && (
+                                  <>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => go("Library")}
+                                    >
+                                      Open library <ArrowRight />
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => openEditor(j)}
+                                    >
+                                      <WandSparkles />
+                                      Edit
+                                    </Button>
+                                  </>
+                                )}
+                                {j.state === "Queued" && !j.uploadStarted && (
+                                  <Button
+                                    variant="outline"
+                                    onClick={() => call("cancel", { id: j.id })}
+                                  >
+                                    Cancel
+                                  </Button>
+                                )}
+                                {!j.local &&
+                                  !j.download &&
+                                  j.state === "Failed" &&
+                                  (j.resuming ? (
+                                    <Button
+                                      variant="outline"
+                                      onClick={() => call("retry", { id: j.id })}
+                                    >
+                                      Resume
+                                    </Button>
+                                  ) : j.sourceId ? (
+                                    <Button
+                                      variant="outline"
+                                      onClick={() => {
+                                        setSourceId(j.sourceId!);
+                                        setInstruction(j.prompt);
+                                        go("Editor");
+                                      }}
+                                    >
+                                      Review edit
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant="outline"
+                                      onClick={() => update({ prompt: j.prompt })}
+                                    >
+                                      Reuse prompt
+                                    </Button>
+                                  ))}
+                                {!j.local &&
+                                  !j.download &&
+                                  ["Cancelled", "Failed"].includes(j.state) && (
+                                    <Button
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setSelected(j);
+                                        show("Delete local job?");
+                                      }}
+                                    >
+                                      Remove
+                                    </Button>
+                                  )}
+                              </div>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="dock">
+                    {!modal && notice}
+                    <div className="composer">
+                      {frame && (
+                        <div className="frame-preview">
+                          <div className="frame-chip">
+                            <Button
+                              variant="ghost"
+                              className="frame-thumb"
+                              aria-label={
+                                frame.kind === "video"
+                                  ? "Attached video preview"
+                                  : "Preview first frame"
+                              }
+                              onClick={() =>
+                                frame.kind === "image" && show("First frame")
+                              }
+                            >
+                              {frame.kind === "video" ? (
+                                <video
+                                  width="56"
+                                  src={frame.url}
+                                  muted
+                                  playsInline
+                                />
                               ) : (
-                                <Button
-                                  variant="outline"
-                                  onClick={() => update({ prompt: j.prompt })}
-                                >
-                                  Reuse prompt
-                                </Button>
-                              ))}
-                            {!j.local &&
-                              !j.download &&
-                              ["Cancelled", "Failed"].includes(j.state) && (
-                                <Button
-                                  variant="ghost"
-                                  onClick={() => {
-                                    setSelected(j);
-                                    show("Delete local job?");
-                                  }}
-                                >
-                                  Remove
-                                </Button>
+                                <img width="56" src={frame.url} alt="First frame" />
                               )}
+                            </Button>
+                            <TooltipButton
+                              variant="ghost"
+                              size="icon-sm"
+                              type="button"
+                              className="frame-remove"
+                              tooltip="Remove attachment"
+                              aria-label={
+                                frame.kind === "video"
+                                  ? "Remove video"
+                                  : "Remove image"
+                              }
+                              onClick={() => setFrame(undefined)}
+                            >
+                              <X />
+                            </TooltipButton>
                           </div>
                         </div>
-                      ))}
-                    </>
-                  )}
-                </div>
-              </div>
-              <div className="dock">
-                {!modal && notice}
-                <div className="composer">
-                  {frame && (
-                    <div className="frame-preview">
-                      <div className="frame-chip">
-                        <Button
-                          variant="ghost"
-                          className="frame-thumb"
-                          aria-label={
-                            frame.kind === "video"
-                              ? "Attached video preview"
-                              : "Preview first frame"
+                      )}
+                      <Textarea
+                        id="prompt"
+                        aria-label="Video prompt"
+                        placeholder="Describe the video you want to create…"
+                        value={form.prompt}
+                        onChange={(e) => update({ prompt: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (isSendKey(e, preferences.send)) {
+                            e.preventDefault();
+                            document
+                              .querySelector<HTMLButtonElement>(".generate")
+                              ?.click();
                           }
-                          onClick={() =>
-                            frame.kind === "image" && show("First frame")
-                          }
-                        >
-                          {frame.kind === "video" ? (
-                            <video
-                              width="56"
-                              src={frame.url}
-                              muted
-                              playsInline
-                            />
-                          ) : (
-                            <img width="56" src={frame.url} alt="First frame" />
-                          )}
-                        </Button>
+                        }}
+                      />
+                      <div className="toolrow">
+                        {" "}
+                        <input
+                          ref={fileInputRef}
+                          className="sr-only"
+                          id="frame"
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
+                          onChange={(e) => {
+                            void chooseFrame(e.target.files?.[0]);
+                            e.target.value = "";
+                          }}
+                        />
                         <TooltipButton
                           variant="ghost"
                           size="icon-sm"
-                          type="button"
-                          className="frame-remove"
-                          tooltip="Remove attachment"
-                          aria-label={
-                            frame.kind === "video"
-                              ? "Remove video"
-                              : "Remove image"
-                          }
-                          onClick={() => setFrame(undefined)}
+                          tooltip="Attach reference image or video"
+                          aria-label="Add first frame"
+                          onClick={() => fileInputRef.current?.click()}
                         >
-                          <X />
+                          <Paperclip />
                         </TooltipButton>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={!form.prompt.trim()}
+                          aria-label={isSaved ? "Unsave prompt" : "Save prompt"}
+                          onClick={() => toggleSave(form.prompt)}
+                        >
+                          {isSaved ? <BookmarkCheck /> : <Bookmark />}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => show("Saved prompts")}
+                        >
+                          <BookOpen />
+                          Saved prompts
+                        </Button>
+                        <TooltipButton
+                          variant="ghost"
+                          size="icon"
+                          tooltip="Surprise me"
+                          aria-label="Surprise me"
+                          onClick={() =>
+                            update({
+                              prompt:
+                                ideas[
+                                  (ideas.indexOf(form.prompt) + 1) % ideas.length
+                                ],
+                            })
+                          }
+                        >
+                          <Shuffle />
+                        </TooltipButton>
+                        <div className="model-actions">
+                          {available ? (
+                            <ModelPicker
+                              grokConnected={!!grok}
+                              synthesiaConnected={!!synthesia}
+                              ltxConnected={!!ltx}
+                              accounts={() => go("Providers")}
+                              value={form}
+                              frame={!!frame}
+                              update={(settings) => update(settings)}
+                            />
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => go("Providers")}
+                            >
+                              <Plus />
+                              Add provider
+                            </Button>
+                          )}
+                          <Button
+                            aria-label="Generate video"
+                            className="generate"
+                            disabled={!available || busy || !count || count > 20}
+                            onClick={() => {
+                              if (!available) {
+                                go("Providers");
+                                return;
+                              }
+                              void enqueue();
+                            }}
+                          >
+                            <ArrowUp />
+                          </Button>
+                        </div>
                       </div>
                     </div>
-                  )}
-                  <Textarea
-                    id="prompt"
-                    aria-label="Video prompt"
-                    placeholder="Describe the video you want to create…"
-                    value={form.prompt}
-                    onChange={(e) => update({ prompt: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (
-                        e.key === "Enter" &&
-                        !e.shiftKey &&
-                        !e.altKey &&
-                        (sendWithEnter
-                          ? !e.ctrlKey && !e.metaKey
-                          : modifier === "⌘" ? e.metaKey : e.ctrlKey) &&
-                        !e.nativeEvent.isComposing
-                      ) {
-                        e.preventDefault();
-                        document
-                          .querySelector<HTMLButtonElement>(".generate")
-                          ?.click();
-                      }
-                    }}
-                  />
-                  <div className="toolrow">
-                    {" "}
-                    <input
-                      ref={fileInputRef}
-                      className="sr-only"
-                      id="frame"
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
-                      onChange={(e) => {
-                        void chooseFrame(e.target.files?.[0]);
-                        e.target.value = "";
-                      }}
-                    />
-                    <TooltipButton
-                      variant="ghost"
-                      size="icon-sm"
-                      tooltip="Attach reference image or video"
-                      aria-label="Add first frame"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Paperclip />
-                    </TooltipButton>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={!form.prompt.trim()}
-                      aria-label={isSaved ? "Unsave prompt" : "Save prompt"}
-                      onClick={() => toggleSave(form.prompt)}
-                    >
-                      {isSaved ? <BookmarkCheck /> : <Bookmark />}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => show("Saved prompts")}
-                    >
-                      <BookOpen />
-                      Saved prompts
-                    </Button>
-                    <TooltipButton
-                      variant="ghost"
-                      size="icon"
-                      tooltip="Surprise me"
-                      aria-label="Surprise me"
-                      onClick={() =>
-                        update({
-                          prompt:
-                            ideas[
-                              (ideas.indexOf(form.prompt) + 1) % ideas.length
-                            ],
-                        })
-                      }
-                    >
-                      <Shuffle />
-                    </TooltipButton>
-                    <div className="model-actions">
-                      {available ? (
-                        <ModelPicker
-                          grokConnected={!!grok}
-                          synthesiaConnected={!!synthesia}
-                          ltxConnected={!!ltx}
-                          accounts={() => go("Providers")}
-                          value={form}
-                          frame={!!frame}
-                          update={(settings) => update(settings)}
-                        />
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => go("Providers")}
-                        >
-                          <Plus />
-                          Add provider
-                        </Button>
-                      )}
-                      <Button
-                        aria-label="Generate video"
-                        className="generate"
-                        disabled={!available || busy || !count || count > 20}
-                        onClick={() => {
-                          if (!available) {
-                            go("Providers");
-                            return;
-                          }
-                          void enqueue();
-                        }}
-                      >
-                        <ArrowUp />
-                      </Button>
-                    </div>
+                    {available && (
+                      <small className="estimate">
+                        {count > 20
+                            ? "Maximum 20 prompts"
+                            : count
+                              ? count + " video" + (count > 1 ? "s" : "") + " · ≈ $" + price
+                              : sendHint}
+                      </small>
+                    )}
                   </div>
-                </div>
-                {available && (
-                  <small className="estimate">
-                    {count > 20
-                        ? "Maximum 20 prompts"
-                        : count
-                          ? count + " video" + (count > 1 ? "s" : "") + " · ≈ $" + price
-                          : sendHint}
-                  </small>
-                )}
-              </div>
+                </>
+              )}
             </div>
             {statusOpen && (
               <StatusPanel
@@ -2238,339 +2225,7 @@ function App() {
               />
             )}
           </>
-        ) : tab === "Editor" ? (
-          <section className="video-editor">
-            <h1>Editor</h1>
-            <p>
-              Make a new version of a Library video. Your original stays
-              unchanged.
-            </p>
-            {!clips.length ? (
-              <Empty>
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <WandSparkles />
-                  </EmptyMedia>
-                  <EmptyTitle>No videos to edit yet</EmptyTitle>
-                  <EmptyDescription>
-                    Generate a video up to 8 seconds long in Studio.
-                  </EmptyDescription>
-                </EmptyHeader>
-                <Button onClick={() => go("Studio")}>
-                  Open Studio
-                  <ArrowRight />
-                </Button>
-              </Empty>
-            ) : (
-              <article className="edit-layout">
-                <div className="edit-screen">
-                  {source ? (
-                    <Clip key={source.id} job={source} />
-                  ) : (
-                    "Choose a video"
-                  )}
-                </div>
-                <div className="details">
-                  <SelectField
-                    label="Source video"
-                    value={source?.id || ""}
-                    options={[
-                      ["", "Choose a video"],
-                      ...clips.map((j) => [
-                        j.id,
-                        (j.duration ? j.duration + "s · " : "") +
-                          j.title +
-                          " · " +
-                          videoTime(j.created),
-                      ]),
-                    ]}
-                    onChange={setSourceId}
-                  />
-                  {source?.duration && (
-                    <small>
-                      {source.aspect_ratio} · {source.duration}s ·{" "}
-                      {source.resolution}
-                    </small>
-                  )}
-                  {grok && (
-                    <SelectField
-                      label="Editing model"
-                      value={editModel}
-                      options={[["grok-imagine-video", "Grok Imagine Video"]]}
-                      onChange={setEditModel}
-                    />
-                  )}
-                  <p>
-                    {source && !source.duration
-                      ? "Duration unavailable. Choose a different clip."
-                      : source && source.duration > 8.7
-                        ? "This video is too long. Choose a clip up to 8.7 seconds."
-                        : "Keeps the original length and framing, up to 720p."}
-                  </p>
-                  <Field>
-                    <FieldLabel htmlFor="change">
-                      What should change?
-                    </FieldLabel>
-                    <Textarea
-                      id="change"
-                      rows={4}
-                      value={instruction}
-                      onChange={(e) => setInstruction(e.target.value)}
-                      placeholder="Turn the sky into a sunset. Keep the camera movement and subject unchanged."
-                    />
-                  </Field>
-                  {grok ? (
-                    <>
-                      <small>
-                        Sends this clip to Grok using {grok.name}. API charges
-                        apply. The new version will appear in Studio and
-                        Library.
-                      </small>
-                      <Button
-                        disabled={
-                          busy ||
-                          !source?.duration ||
-                          source.duration > 8.7 ||
-                          !instruction.trim()
-                        }
-                        onClick={() =>
-                          call(
-                            "enqueue",
-                            {
-                              sourceId: source?.id,
-                              model: editModel,
-                              prompt: instruction,
-                              grokId: grok.id,
-                              chatId: activeId,
-                            },
-                            () => {
-                              setInstruction("");
-                              go("Studio");
-                            },
-                          )
-                        }
-                      >
-                        <WandSparkles />
-                        Generate edit
-                      </Button>
-                    </>
-                  ) : (
-                    <Button onClick={() => go("Providers")}>
-                      Connect Grok
-                    </Button>
-                  )}
-                </div>
-              </article>
-            )}
-          </section>
-        ) : (
-          <>
-            <div className="row">
-              <h1>Library</h1>
-              <Button onClick={() => go("Studio")}>
-                <Plus />
-                Create video
-              </Button>
-            </div>
-            <p>Your locally saved videos.</p>
-            <InputGroup className="my-6">
-              <InputGroupInput
-                placeholder="Search title, prompt or status"
-                aria-label="Search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <InputGroupAddon>
-                <Search />
-              </InputGroupAddon>
-            </InputGroup>
-            {!results.length && (
-              <Empty>
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    {query ? <Search /> : <Library />}
-                  </EmptyMedia>
-                  <EmptyTitle>
-                    {query
-                      ? "No matches"
-                      : data.restoring
-                        ? "Restoring your library…"
-                        : "No videos yet"}
-                  </EmptyTitle>
-                  <EmptyDescription>
-                    {query
-                      ? "Try another search."
-                      : data.restoring
-                        ? "Your videos will appear here in a moment."
-                        : "Start with a prompt in Studio."}
-                  </EmptyDescription>
-                </EmptyHeader>
-                {query ? (
-                  <Button variant="outline" onClick={() => setQuery("")}>
-                    Clear search
-                  </Button>
-                ) : (
-                  <Button variant="outline" onClick={() => go("Studio")}>
-                    Open Studio
-                    <ArrowRight />
-                  </Button>
-                )}
-              </Empty>
-            )}
-            <div className="reels">
-              {results.slice(0, limit).map((j) => (
-                <article key={j.id}>
-                  {j.download ? <ClipDownload job={j} /> : <Clip job={j} />}
-                  <div className="details">
-                    <div className="row">
-                      <h2>
-                        {j.prompt.startsWith(j.title)
-                          ? "Generated video"
-                          : j.title}
-                      </h2>
-                      <Badge variant="secondary">
-                        {j.state === "Queued"
-                          ? data.paused
-                            ? "Paused"
-                            : "Waiting"
-                          : j.state}
-                      </Badge>
-                    </div>
-                    <p>{j.prompt}</p>
-                    {j.description && j.description !== "#Shorts" && (
-                      <p>{j.description}</p>
-                    )}
-                    <small>
-                      {[
-                        videoTime(j.created),
-                        j.aspect_ratio,
-                        j.duration && j.duration + "s",
-                        j.resolution,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}{" "}
-                      {j.grokName && " · " + j.grokName}
-                      {j.channelName &&
-                        " · " + j.channelName + " · " + j.visibility}{" "}
-                      {j.when && videoTime(j.when)}
-                    </small>
-                    {j.error && <p className="error">{j.error}</p>}
-                    <div className="actions wrap">
-                      {j.local && (
-                        <>
-                          <Button
-                            variant="outline"
-                            onClick={() => openEditor(j)}
-                          >
-                            <WandSparkles />
-                            Edit
-                          </Button>
-                          <Button
-                            variant="outline"
-                            onClick={() => call("show", { id: j.id })}
-                          >
-                            <FolderOpen />
-                            Show file
-                          </Button>
-                        </>
-                      )}
-                      {j.video && (
-                        <Button
-                          variant="outline"
-                          onClick={() => call("watch", { id: j.id })}
-                        >
-                          <ExternalLink />
-                          YouTube
-                        </Button>
-                      )}
-                      {j.local &&
-                        !j.video &&
-                        !j.uploadStarted &&
-                        ["Ready", "Failed"].includes(j.state) && (
-                          <Button
-                            variant="outline"
-                            onClick={() => {
-                              setSelected(j);
-                              update({
-                                title: j.title,
-                                description: j.description || "#Shorts",
-                                visibility: "private",
-                                kids: "",
-                                auto: false,
-                              });
-                              show("Upload video");
-                            }}
-                          >
-                            <Upload />
-                            Upload
-                          </Button>
-                        )}
-                      {j.state === "Failed" && !j.download && (j.resuming || j.local) && (
-                        <Button
-                          variant="outline"
-                          onClick={() => call("retry", { id: j.id })}
-                        >
-                          <RotateCw />
-                          Resume
-                        </Button>
-                      )}
-                      {j.state === "Queued" && !j.uploadStarted && (
-                        <Button
-                          variant="outline"
-                          onClick={() => call("cancel", { id: j.id })}
-                        >
-                          <X />
-                          Cancel
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setFrame(undefined);
-                          update({
-                            prompt: j.prompt,
-                            duration: j.duration || initial.duration,
-                            model: j.sourceId ? model : j.model || model,
-                            aspect_ratio:
-                              j.image || j.sourceId
-                                ? "9:16"
-                                : j.aspect_ratio || "9:16",
-                            resolution: j.resolution || initial.resolution,
-                            auto: false,
-                            title: "",
-                          });
-                          go("Studio");
-                        }}
-                      >
-                        Reuse prompt
-                      </Button>
-                      {j.download !== "pending" && ["Ready", "Cancelled", "Failed", "Uploaded"].includes(
-                        j.state,
-                      ) && (
-                        <Button
-                          variant="ghost"
-                          aria-label="Delete job"
-                          onClick={() => {
-                            setSelected(j);
-                            show("Delete local job?");
-                          }}
-                        >
-                          <Trash2 />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-            {results.length > limit && (
-              <Button variant="outline" onClick={() => setLimit(limit + 30)}>
-                Show more
-              </Button>
-            )}
-          </>
         )}
-        {!modal && tab !== "Studio" && !isSettings(tab) && notice}
       </main>
       <Dialog
         open={!!modal}
