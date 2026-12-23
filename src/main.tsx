@@ -23,6 +23,7 @@ import {
   modelInfo,
   providers,
 } from "../desktop/models.mjs";
+import { MAX_VIDEOS, promptsOf } from "../desktop/prompts.mjs";
 import { ProviderDetails, type ProviderCheck } from "./provider-facts";
 import { usd } from "./spending";
 import { StatusPanel } from "./status-panel";
@@ -1071,7 +1072,8 @@ function App() {
       show(next.discard ? "Sign out?" : "");
     });
   const [replacing, setReplacing] = useState<{ owner: string; lost: number }>();
-  const count = form.prompt.split(/\n\s*\n/).filter((s) => s.trim()).length;
+  const count = promptsOf(form).length;
+  const parts = promptsOf({ ...form, several: true }).length;
   const listed = listPrice(form);
   const estimate =
     listed === null
@@ -1117,7 +1119,7 @@ function App() {
       { ...payload, chatId: activeId, frame: image },
       () => {
         show();
-        update({ prompt: "" });
+        update({ prompt: "", several: false });
         setFrame(undefined);
       },
     );
@@ -1637,7 +1639,7 @@ function App() {
           variant="ghost"
           className="saved"
           onClick={() => {
-            update({ prompt: p });
+            update({ prompt: p, several: false });
             go("Studio");
           }}
         >
@@ -2075,6 +2077,7 @@ function App() {
                     setForm(supportedForm({
                       ...form,
                       prompt: j.prompt,
+                      several: false,
                       duration: j.duration || initial.duration,
                       model: j.sourceId ? initial.model : j.model,
                       aspect_ratio:
@@ -2231,7 +2234,7 @@ function App() {
                                   ) : (
                                     <Button
                                       variant="outline"
-                                      onClick={() => update({ prompt: j.prompt })}
+                                      onClick={() => update({ prompt: j.prompt, several: false })}
                                     >
                                       Reuse prompt
                                     </Button>
@@ -2408,7 +2411,7 @@ function App() {
                           <Button
                             aria-label="Generate video"
                             className="generate"
-                            disabled={!available || busy || !count || count > 20}
+                            disabled={!available || busy || !count || count > MAX_VIDEOS}
                             onClick={() => {
                               if (!available) {
                                 go("Providers");
@@ -2423,13 +2426,25 @@ function App() {
                       </div>
                     </div>
                     {available && (
-                      <small className="estimate">
-                        {count > 20
-                            ? "Maximum 20 prompts"
+                      <div className="estimate">
+                        <small>
+                          {count > MAX_VIDEOS
+                            ? `Maximum ${MAX_VIDEOS} videos at a time`
                             : count
                               ? count + " video" + (count > 1 ? "s" : "") + " · " + estimate
                               : sendHint}
-                      </small>
+                        </small>
+                        {parts > 1 && (
+                          <label className="several">
+                            <Switch
+                              size="sm"
+                              checked={form.several}
+                              onCheckedChange={(several) => update({ several })}
+                            />
+                            Make {parts} videos, split at blank lines
+                          </label>
+                        )}
+                      </div>
                     )}
                   </div>
                 </>

@@ -93,6 +93,7 @@ const DRAFT_FIELDS = {
   ...VIDEO_FIELDS,
   plan: text(64),
   auto: flag,
+  several: flag,
   kids: oneOf("", "yes", "no"),
   interval: between(0, 1e6),
 };

@@ -38,6 +38,7 @@ const draft = {
   aspect_ratio: "9:16",
   resolution: "720p",
   auto: false,
+  several: true,
   title: "",
   description: "#Shorts",
   visibility: "private",

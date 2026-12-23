@@ -31,6 +31,7 @@ AutoPush is an Electron app. The main process in `desktop/` owns all data, keys,
 | `desktop/preload.cjs` | The only bridge to the interface: `window.studio`, `window.appUpdates` and `window.dragClip` |
 | `desktop/models.mjs` | The only table of providers and models: lengths, ratios, resolutions, list prices and account facts. The interface reads it too |
 | `desktop/providers.mjs` | Video generation, provider key checks and YouTube upload |
+| `desktop/prompts.mjs` | How many videos a prompt makes. The interface reads it too |
 | `desktop/accounts.mjs`, `desktop/jobs.mjs` | Provider and YouTube accounts, and building jobs |
 | `desktop/api.mjs` | Backend client for sign in, recovery and Google OAuth |
 | `desktop/cloud.mjs` | Storage through the backend, plus a local folder store for offline development |
@@ -107,6 +108,7 @@ How data moves:
 - A limit, price or account fact lives only in `desktop/models.mjs`, next to the docs page it was copied from. To add a model, add an entry there and a request test in `tests/models.test.mjs`.
 - Show only what a provider's API returned. For a useful fact it does not return, use `NotShared` from `src/provider-facts.tsx`. Never fill the gap with a default such as "Active".
 - `job.cost` is what the provider charged in USD, and `job.costSource` says who reported it. A list price is an estimate: label it, and never add it to a real cost.
+- One prompt makes one video. Split a prompt only through `promptsOf`, and only when the user turned on `several`, because each video costs money.
 - Pass settings from a draft, an old job or a model switch through `fitSettings`. `createJobs` refuses values the model does not support.
 - Old jobs can use the model name `ltx-video` and carry values that were never sent. `withoutGuesses` removes those before anything shows them.
 - LTX returns the finished video in `result.video_url`. It has no account endpoint, so its key check asks for a job that does not exist: 401 means a bad key and 404 a good one.

@@ -4,6 +4,8 @@ import { defaultModel } from "./model-picker";
 
 export const initial = {
   prompt: "",
+  // One video for each part of the prompt, with a blank line between them.
+  several: false,
   model: defaultModel("grok"),
   duration: 8,
   aspect_ratio: "9:16",
