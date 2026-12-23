@@ -35,7 +35,7 @@ AutoPush no longer bundles Google OAuth secrets into the desktop executable. Ins
 
 ## Batch production
 
-Separate prompts with a blank line, up to 20 per batch. Bookmark saves the prompt text. With a Grok model, the image button attaches one JPEG or PNG up to 4 MiB as the first frame for every prompt in the batch. The image determines the aspect ratio. Choose a vertical image for Shorts. The draft remembers text and options across launches. Reattach images and re-enable auto-upload after reopening.
+One prompt makes one video, even if it has blank lines, so a whole script stays together. To make several videos at once, separate the prompts with blank lines and turn on **Make N videos, split at blank lines** under the prompt box, up to 20 at a time. The switch turns off again after sending. Bookmark saves the prompt text. With a Grok model, the image button attaches one JPEG or PNG up to 4 MiB as the first frame for every prompt in the batch. The image determines the aspect ratio. Choose a vertical image for Shorts. The draft remembers text and options across launches. Reattach images and re-enable auto-upload after reopening.
 
 For automatic uploads, select an audience and visibility. Leave the title empty to use each prompt's first 90 characters or use `{n}` for sequence numbers. Shared descriptions support hashtags. Each upload declares synthetic media, uses People & Blogs, and disables subscriber notifications. Scheduled times use the computer's local timezone. Videos upload as private with a future public release time. Allow time for all generations and uploads. Missed times fail instead of publishing immediately. Check processing and final visibility in YouTube Studio.
 

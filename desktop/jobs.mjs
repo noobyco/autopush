@@ -5,6 +5,7 @@ import {
   supports,
   withoutGuesses,
 } from "./models.mjs";
+import { MAX_VIDEOS, promptsOf } from "./prompts.mjs";
 import { metadata } from "./providers.mjs";
 export function publishing(form, account) {
   const { visibility, kids, when, description } = form,
@@ -41,15 +42,17 @@ export function createJobs(form, account) {
   const { model, duration, aspect_ratio, resolution } = form;
   if (!supports(form)) throw Error("Invalid video settings.");
   const hasLength = !!nearestResolution(model, resolution);
-  const ideas = form.prompt
-    .split(/\n\s*\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (!ideas.length || ideas.length > 20) throw Error("Enter 1–20 prompts.");
-  return ideas.map((prompt, i) => {
+  const prompts = promptsOf(form);
+  if (!prompts.length) {
+    throw Error("Enter a prompt.");
+  }
+  if (prompts.length > MAX_VIDEOS) {
+    throw Error(`Make at most ${MAX_VIDEOS} videos at a time.`);
+  }
+  return prompts.map((prompt, i) => {
     const title = form.title.trim()
       ? form.title.replaceAll("{n}", String(i + 1))
-      : prompt.replace(/[<>]/g, "").slice(0, 90);
+      : prompt.replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 90);
     const when =
       form.visibility === "scheduled" && form.auto
         ? new Date(

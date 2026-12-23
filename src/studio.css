@@ -580,8 +580,21 @@ video,
   color: var(--primary-foreground);
 }
 .estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 16px;
   padding: 10px;
   text-align: center;
+}
+.several {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  cursor: pointer;
 }
 .settings {
   display: flex;

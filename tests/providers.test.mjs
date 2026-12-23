@@ -16,6 +16,7 @@ const account = { id: "channel", name: "Studio", refresh: "test", client: {} };
 const settings = {
   model: "grok-imagine-video-1.5",
   prompt: "one\n\ntwo",
+  several: true,
   duration: 8,
   resolution: "720p",
   aspect_ratio: "9:16",
@@ -48,6 +49,21 @@ test("reject missing audience, wrong account, old schedule, invalid settings and
     { prompt: "one\n\n".repeat(21) },
   ])
     assert.throws(() => createJobs({ ...settings, ...change }, account));
+});
+test("a script with blank lines stays one video unless several are asked for", () => {
+  const script = "One shot.\n\nA rider stops.\n \n\"Hello?\"";
+  const form = { ...settings, prompt: `\n${script}\n\n`, title: "" };
+  for (const several of [false, undefined]) {
+    const jobs = createJobs({ ...form, several }, account);
+    assert.deepEqual(jobs.map((job) => job.prompt), [script]);
+    assert.equal(jobs[0].title, 'One shot. A rider stops. "Hello?"');
+  }
+  const jobs = createJobs({ ...form, several: true }, account);
+  assert.deepEqual(
+    jobs.map((job) => job.prompt),
+    ["One shot.", "A rider stops.", '"Hello?"'],
+  );
+  assert.throws(() => createJobs({ ...form, prompt: " \n\n " }, account));
 });
 function fixture(t) {
   const dir = mkdtempSync(tmpdir() + "/autopush-");
